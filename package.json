@@ -1,0 +1,36 @@
+{
+  "name": "gfe-enterprise-erp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Guardian Financial Experts — Enterprise ERP + HRMS + Smart Attendance + Payroll",
+  "workspaces": [
+    "packages/shared",
+    "apps/api",
+    "apps/web",
+    "apps/network-agent"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@gfe/shared && npm run build --workspace=@gfe/api && npm run build --workspace=@gfe/network-agent && npm run build --workspace=@gfe/web",
+    "build:shared": "npm run build --workspace=@gfe/shared",
+    "build:api": "npm run build --workspace=@gfe/api",
+    "build:web": "npm run build --workspace=@gfe/web",
+    "build:agent": "npm run build --workspace=@gfe/network-agent",
+    "dev:api": "npm run start:dev --workspace=@gfe/api",
+    "dev:web": "npm run dev --workspace=@gfe/web",
+    "dev:agent": "npm run start --workspace=@gfe/network-agent",
+    "db:generate": "prisma generate --schema=prisma/schema.prisma",
+    "db:migrate": "prisma migrate dev --schema=prisma/schema.prisma",
+    "db:push": "prisma db push --schema=prisma/schema.prisma",
+    "db:seed": "npx tsx prisma/seed.ts",
+    "test": "npm run test --workspace=@gfe/api",
+    "lint": "npm run lint --workspace=@gfe/api && npm run lint --workspace=@gfe/web"
+  },
+  "devDependencies": {
+    "prisma": "^5.22.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

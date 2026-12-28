@@ -1,0 +1,65 @@
+import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { AttendanceState } from '@prisma/client';
+import { IsEnum, IsOptional, IsString } from 'class-validator';
+import { Request } from 'express';
+import { AttendanceService } from './attendance.service';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { PermissionsGuard } from '../rbac/permissions.guard';
+import { AuthenticatedUser, CurrentUser, RequirePermissions } from '../rbac/permissions.decorator';
+
+class CheckInDto {
+  @IsOptional() @IsString() deviceId?: string;
+  @IsOptional() @IsString() imageBase64?: string;
+  @IsOptional() @IsString() imageMimeType?: string;
+}
+
+class CorrectAttendanceDto {
+  @IsOptional() @IsString() checkInAt?: string;
+  @IsOptional() @IsString() checkOutAt?: string;
+  @IsOptional() @IsEnum(AttendanceState) state?: AttendanceState;
+  @IsString() reason: string;
+}
+
+@ApiTags('Attendance')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+@Controller('attendance')
+export class AttendanceController {
+  constructor(private readonly service: AttendanceService) {}
+
+  @Post('check-in')
+  @RequirePermissions('attendance.checkin')
+  checkIn(@CurrentUser() user: AuthenticatedUser, @Body() dto: CheckInDto, @Req() req: Request) {
+    const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || '0.0.0.0';
+    return this.service.checkIn(user, { ...dto, clientIp });
+  }
+
+  @Post('check-out')
+  @RequirePermissions('attendance.checkin')
+  checkOut(@CurrentUser() user: AuthenticatedUser, @Req() req: Request) {
+    const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || '0.0.0.0';
+    return this.service.checkOut(user, clientIp);
+  }
+
+  @Get('sessions')
+  @RequirePermissions('attendance.read')
+  findSessions(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('date') date?: string,
+    @Query('employeeId') employeeId?: string,
+    @Query('departmentId') departmentId?: string,
+  ) {
+    return this.service.findSessions(user, { date, employeeId, departmentId });
+  }
+
+  @Patch('sessions/:id/correct')
+  @RequirePermissions('attendance.correct')
+  correctSession(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: CorrectAttendanceDto,
+  ) {
+    return this.service.correctSession(user, id, dto);
+  }
+}

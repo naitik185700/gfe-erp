@@ -1,0 +1,436 @@
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ApprovalStatus, AttendanceMethod, AttendanceState, BreakType } from '@prisma/client';
+import { ALLOWED_ATTENDANCE_TRANSITIONS } from '@gfe/shared';
+import { PrismaService } from '../prisma/prisma.service';
+import { StorageService } from '../common/storage.service';
+import { CryptoService } from '../common/crypto.service';
+import { AuditService } from '../audit/audit.service';
+import { RbacResolverService } from '../rbac/rbac-resolver.service';
+import { AuthenticatedUser } from '../rbac/permissions.decorator';
+
+export function toWorkDate(date: Date = new Date()): Date {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+}
+
+export function calculateDailyMetrics(params: {
+  checkInAt: Date;
+  checkOutAt: Date;
+  totalBreakMins: number;
+  totalLunchMins: number;
+  totalIdleMins: number;
+  requiredProductiveMins: number;
+  scheduledPresenceMins: number;
+  breaksPaid: boolean;
+  excludeIdleFromProductive: boolean;
+}) {
+  const grossPresenceMins = Math.max(
+    0,
+    Math.round((params.checkOutAt.getTime() - params.checkInAt.getTime()) / 60_000),
+  );
+  const unpaidBreakMins = params.breaksPaid ? 0 : params.totalBreakMins + params.totalLunchMins;
+  const idleDeduction = params.excludeIdleFromProductive ? params.totalIdleMins : 0;
+  const productiveMins = Math.max(0, grossPresenceMins - unpaidBreakMins - idleDeduction);
+
+  // Strict daily isolation: deficits and overtime NEVER transfer between dates
+  const deficitMins = Math.max(0, params.requiredProductiveMins - productiveMins);
+  const overtimeMins = Math.max(0, productiveMins - params.requiredProductiveMins);
+
+  return { grossPresenceMins, productiveMins, deficitMins, overtimeMins };
+}
+
+@Injectable()
+export class AttendanceService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: StorageService,
+    private readonly crypto: CryptoService,
+    private readonly audit: AuditService,
+    private readonly rbac: RbacResolverService,
+  ) {}
+
+  private async getActivePolicyVersion(employeeId: string) {
+    const emp = await this.prisma.employee.findUnique({
+      where: { id: employeeId },
+      include: {
+        team: { select: { attendancePolicyId: true } },
+        department: { select: { attendancePolicyId: true } },
+      },
+    });
+    const policyId = emp?.team?.attendancePolicyId ?? emp?.department?.attendancePolicyId;
+    if (policyId) {
+      const version = await this.prisma.attendancePolicyVersion.findFirst({
+        where: { policyId, isActive: true },
+        orderBy: { versionNumber: 'desc' },
+      });
+      if (version) return version;
+    }
+    const defaultPolicy = await this.prisma.attendancePolicy.findFirst({
+      where: { isDefault: true },
+      include: { versions: { where: { isActive: true }, orderBy: { versionNumber: 'desc' }, take: 1 } },
+    });
+    if (!defaultPolicy?.versions[0]) {
+      throw new BadRequestException('No active attendance policy version configured');
+    }
+    return defaultPolicy.versions[0];
+  }
+
+  async checkIn(
+    user: AuthenticatedUser,
+    dto: {
+      deviceId?: string;
+      imageBase64?: string;
+      imageMimeType?: string;
+      clientIp: string;
+    },
+  ) {
+    if (!user.employeeId) throw new BadRequestException('User account is not linked to an employee profile');
+
+    const employee = await this.prisma.employee.findUnique({
+      where: { id: user.employeeId },
+      include: { office: { include: { networks: { where: { isActive: true } } } } },
+    });
+    if (!employee || employee.status !== 'ACTIVE' && employee.status !== 'PROBATION') {
+      throw new ForbiddenException('Only active employees can check in');
+    }
+
+    const workDate = toWorkDate(new Date());
+    const existing = await this.prisma.attendanceSession.findUnique({
+      where: { employeeId_workDate: { employeeId: employee.id, workDate } },
+    });
+    if (existing && existing.checkInAt) {
+      throw new ConflictException('Already checked in for today');
+    }
+
+    const policyVersion = await this.getActivePolicyVersion(employee.id);
+
+    // Date-specific WFH authorization check
+    const approvedWfh = await this.prisma.wFHApplication.findFirst({
+      where: {
+        employeeId: employee.id,
+        wfhDate: workDate,
+        status: ApprovalStatus.APPROVED,
+      },
+    });
+
+    const isOfficeIpAllowed = this.isIpAllowedForOffice(dto.clientIp, employee.office?.networks ?? []);
+
+    if (!approvedWfh && policyVersion.requireOfficeWifi && !isOfficeIpAllowed) {
+      throw new ForbiddenException(
+        'Office Wi-Fi verification failed. Connect to the authorized office network or apply for date-specific WFH.',
+      );
+    }
+
+    // Image verification & reuse prevention
+    let imageKey: string | null = null;
+    let imageHash: string | null = null;
+    if (policyVersion.requireCheckInImage) {
+      if (!dto.imageBase64) {
+        throw new BadRequestException('Fresh check-in photograph is required by policy');
+      }
+      const cleanBase64 = dto.imageBase64.replace(/^data:image\/\w+;base64,/, '');
+      const buffer = Buffer.from(cleanBase64, 'base64');
+      if (buffer.length < 100) {
+        throw new BadRequestException('Invalid check-in image payload');
+      }
+      imageHash = this.crypto.sha256(buffer);
+      const reused = await this.prisma.attendanceSession.findUnique({
+        where: { checkInImageHash: imageHash },
+      });
+      if (reused) {
+        throw new ConflictException('Check-in image reuse detected. Capture a fresh photograph.');
+      }
+      const stored = await this.storage.putObject('attendance-evidence', 'jpg', buffer);
+      imageKey = stored.key;
+    }
+
+    const now = new Date();
+    const targetState = approvedWfh ? AttendanceState.WFH : AttendanceState.WORKING;
+    const method = approvedWfh ? AttendanceMethod.WFH_APPROVED : AttendanceMethod.OFFICE_WIFI_IMAGE;
+
+    const session = await this.prisma.$transaction(async (tx) => {
+      const s = await tx.attendanceSession.upsert({
+        where: { employeeId_workDate: { employeeId: employee.id, workDate } },
+        create: {
+          employeeId: employee.id,
+          workDate,
+          policyVersionId: policyVersion.id,
+          deviceId: dto.deviceId ?? null,
+          wfhApplicationId: approvedWfh?.id ?? null,
+          state: targetState,
+          method,
+          checkInAt: now,
+          checkInIp: dto.clientIp,
+          checkInImageKey: imageKey,
+          checkInImageHash: imageHash,
+          requiredProductiveMins: policyVersion.requiredProductiveMins,
+          scheduledPresenceMins: policyVersion.scheduledPresenceMins,
+        },
+        update: {
+          state: targetState,
+          method,
+          checkInAt: now,
+          checkInIp: dto.clientIp,
+          checkInImageKey: imageKey,
+          checkInImageHash: imageHash,
+          wfhApplicationId: approvedWfh?.id ?? null,
+        },
+      });
+
+      await tx.attendanceEvent.create({
+        data: {
+          sessionId: s.id,
+          fromState: AttendanceState.NOT_CHECKED_IN,
+          toState: targetState,
+          eventType: approvedWfh ? 'WFH_CHECK_IN' : 'OFFICE_CHECK_IN',
+          source: 'WEB',
+          actorId: user.id,
+          metadata: { clientIp: dto.clientIp, deviceId: dto.deviceId ?? null },
+        },
+      });
+
+      return s;
+    });
+
+    await this.audit.log({
+      actorId: user.id,
+      actorEmail: user.email,
+      action: 'ATTENDANCE_CHECK_IN',
+      module: 'attendance',
+      entityType: 'AttendanceSession',
+      entityId: session.id,
+      afterData: { state: targetState, method, workDate: workDate.toISOString() },
+      ipAddress: dto.clientIp,
+    });
+
+    return session;
+  }
+
+  async checkOut(user: AuthenticatedUser, clientIp?: string) {
+    if (!user.employeeId) throw new BadRequestException('User account is not linked to an employee profile');
+
+    const workDate = toWorkDate(new Date());
+    const session = await this.prisma.attendanceSession.findUnique({
+      where: { employeeId_workDate: { employeeId: user.employeeId, workDate } },
+      include: { policyVersion: true, breaks: true },
+    });
+
+    if (!session || !session.checkInAt) {
+      throw new BadRequestException('No active check-in session found for today');
+    }
+    if (session.state === AttendanceState.CHECKED_OUT || session.checkOutAt) {
+      throw new ConflictException('Already checked out for today');
+    }
+
+    const allowed = ALLOWED_ATTENDANCE_TRANSITIONS[session.state] ?? [];
+    if (!allowed.includes(AttendanceState.CHECKED_OUT)) {
+      throw new BadRequestException(`Cannot check out from state ${session.state}`);
+    }
+
+    const now = new Date();
+    const updated = await this.prisma.$transaction(async (tx) => {
+      // Close any active breaks automatically on check-out
+      const activeBreaks = await tx.attendanceBreak.findMany({
+        where: { sessionId: session.id, isActive: true },
+      });
+      for (const b of activeBreaks) {
+        const dur = Math.max(0, Math.round((now.getTime() - b.startedAt.getTime()) / 60_000));
+        await tx.attendanceBreak.update({
+          where: { id: b.id },
+          data: { endedAt: now, durationMins: dur, isActive: false },
+        });
+      }
+
+      const allBreaks = await tx.attendanceBreak.findMany({ where: { sessionId: session.id } });
+      const totalBreakMins = allBreaks
+        .filter((b) => b.type !== BreakType.LUNCH)
+        .reduce((sum, b) => sum + (b.durationMins ?? 0), 0);
+      const totalLunchMins = allBreaks
+        .filter((b) => b.type === BreakType.LUNCH)
+        .reduce((sum, b) => sum + (b.durationMins ?? 0), 0);
+
+      const metrics = calculateDailyMetrics({
+        checkInAt: session.checkInAt!,
+        checkOutAt: now,
+        totalBreakMins,
+        totalLunchMins,
+        totalIdleMins: session.totalIdleMins,
+        requiredProductiveMins: session.requiredProductiveMins,
+        scheduledPresenceMins: session.scheduledPresenceMins,
+        breaksPaid: session.policyVersion.breaksPaid,
+        excludeIdleFromProductive: session.policyVersion.excludeIdleFromProductive,
+      });
+
+      const closed = await tx.attendanceSession.update({
+        where: { id: session.id },
+        data: {
+          state: AttendanceState.CHECKED_OUT,
+          checkOutAt: now,
+          totalBreakMins,
+          totalLunchMins,
+          grossPresenceMins: metrics.grossPresenceMins,
+          productiveMins: metrics.productiveMins,
+          deficitMins: metrics.deficitMins,
+          overtimeMins: metrics.overtimeMins,
+        },
+      });
+
+      await tx.attendanceEvent.create({
+        data: {
+          sessionId: session.id,
+          fromState: session.state,
+          toState: AttendanceState.CHECKED_OUT,
+          eventType: 'CHECK_OUT',
+          source: 'WEB',
+          actorId: user.id,
+          metadata: metrics,
+        },
+      });
+
+      return closed;
+    });
+
+    await this.audit.log({
+      actorId: user.id,
+      actorEmail: user.email,
+      action: 'ATTENDANCE_CHECK_OUT',
+      module: 'attendance',
+      entityType: 'AttendanceSession',
+      entityId: session.id,
+      afterData: {
+        productiveMins: updated.productiveMins,
+        deficitMins: updated.deficitMins,
+        overtimeMins: updated.overtimeMins,
+      },
+      ipAddress: clientIp,
+    });
+
+    return updated;
+  }
+
+  async findSessions(user: AuthenticatedUser, filters: { date?: string; employeeId?: string; departmentId?: string }) {
+    const where: Record<string, unknown> = {};
+    if (filters.date) {
+      where.workDate = toWorkDate(new Date(filters.date));
+    }
+    if (filters.employeeId) {
+      where.employeeId = filters.employeeId;
+    }
+
+    const sessions = await this.prisma.attendanceSession.findMany({
+      where,
+      orderBy: [{ workDate: 'desc' }, { checkInAt: 'desc' }],
+      take: 200,
+      include: {
+        employee: {
+          select: {
+            id: true,
+            employeeCode: true,
+            fullName: true,
+            departmentId: true,
+            teamId: true,
+            department: { select: { name: true } },
+            team: { select: { name: true } },
+          },
+        },
+        breaks: true,
+      },
+    });
+
+    return sessions.filter((s) => this.rbac.canAccessEmployee(user, 'attendance.read', s.employee));
+  }
+
+  async correctSession(
+    user: AuthenticatedUser,
+    sessionId: string,
+    dto: { checkInAt?: string; checkOutAt?: string; state?: AttendanceState; reason: string },
+  ) {
+    const session = await this.prisma.attendanceSession.findUnique({
+      where: { id: sessionId },
+      include: { employee: true, policyVersion: true },
+    });
+    if (!session) throw new NotFoundException('Attendance session not found');
+    if (session.employeeId === user.employeeId && !user.isSuperAdmin) {
+      throw new ForbiddenException('Employees cannot correct their own attendance records');
+    }
+
+    const nextCheckIn = dto.checkInAt ? new Date(dto.checkInAt) : session.checkInAt;
+    const nextCheckOut = dto.checkOutAt ? new Date(dto.checkOutAt) : session.checkOutAt;
+
+    let metricsUpdate = {};
+    if (nextCheckIn && nextCheckOut) {
+      metricsUpdate = calculateDailyMetrics({
+        checkInAt: nextCheckIn,
+        checkOutAt: nextCheckOut,
+        totalBreakMins: session.totalBreakMins,
+        totalLunchMins: session.totalLunchMins,
+        totalIdleMins: session.totalIdleMins,
+        requiredProductiveMins: session.requiredProductiveMins,
+        scheduledPresenceMins: session.scheduledPresenceMins,
+        breaksPaid: session.policyVersion.breaksPaid,
+        excludeIdleFromProductive: session.policyVersion.excludeIdleFromProductive,
+      });
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const s = await tx.attendanceSession.update({
+        where: { id: sessionId },
+        data: {
+          checkInAt: nextCheckIn,
+          checkOutAt: nextCheckOut,
+          state: dto.state ?? session.state,
+          isCorrected: true,
+          correctionReason: dto.reason,
+          correctedById: user.id,
+          ...metricsUpdate,
+        },
+      });
+
+      await tx.attendanceEvent.create({
+        data: {
+          sessionId,
+          fromState: session.state,
+          toState: s.state,
+          eventType: 'HR_MANUAL_CORRECTION',
+          source: 'HR_ADMIN',
+          actorId: user.id,
+          metadata: { reason: dto.reason, ...metricsUpdate },
+        },
+      });
+
+      await this.audit.log(
+        {
+          actorId: user.id,
+          actorEmail: user.email,
+          action: 'ATTENDANCE_CORRECTED',
+          module: 'attendance',
+          entityType: 'AttendanceSession',
+          entityId: sessionId,
+          beforeData: {
+            state: session.state,
+            checkInAt: session.checkInAt,
+            checkOutAt: session.checkOutAt,
+          },
+          afterData: {
+            state: s.state,
+            checkInAt: s.checkInAt,
+            checkOutAt: s.checkOutAt,
+          },
+          reason: dto.reason,
+        },
+        tx,
+      );
+
+      return s;
+    });
+
+    return updated;
+  }
+
+  private isIpAllowedForOffice(clientIp: string, networks: Array<{ allowedPublicIps: string[] }>): boolean {
+    if (!networks.length) return false;
+    const allowed = networks.flatMap((n) => n.allowedPublicIps).filter(Boolean);
+    if (!allowed.length) return false;
+    const normalized = clientIp.replace(/^::ffff:/, '');
+    return allowed.includes(normalized);
+  }
+}

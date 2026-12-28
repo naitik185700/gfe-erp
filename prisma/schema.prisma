@@ -1,0 +1,1170 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum EmployeeStatus {
+  ACTIVE
+  PROBATION
+  NOTICE_PERIOD
+  SUSPENDED
+  RESIGNED
+  TERMINATED
+  ON_LEAVE
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  INTERN
+  CONSULTANT
+}
+
+enum AttendanceState {
+  NOT_CHECKED_IN
+  WORKING
+  PENDING_DISCONNECT
+  ON_BREAK
+  ON_LUNCH
+  WFH
+  NETWORK_UNKNOWN
+  CHECKED_OUT
+  ABSENT
+  ON_LEAVE
+}
+
+enum AttendanceMethod {
+  OFFICE_WIFI_IMAGE
+  WFH_APPROVED
+  HR_MANUAL_CORRECTION
+  SYSTEM_AUTO
+}
+
+enum BreakType {
+  SHORT_BREAK_1
+  SHORT_BREAK_2
+  LUNCH
+  EMERGENCY
+  AUTO_DISCONNECT
+}
+
+enum BreakSource {
+  EMPLOYEE_MANUAL
+  NETWORK_DISCONNECT
+  ADMIN_OVERRIDE
+  EMERGENCY_APPROVED
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum WfhDurationType {
+  FULL_DAY
+  HALF_DAY_FIRST
+  HALF_DAY_SECOND
+}
+
+enum NetworkEventType {
+  DEVICE_CONNECTED
+  DEVICE_DISCONNECTED
+  HEARTBEAT
+  ROUTER_UNREACHABLE
+  ROUTER_RECOVERED
+}
+
+enum ActivityState {
+  ACTIVE
+  IDLE_PENDING
+  IDLE
+  BREAK
+  MEETING
+  OFFLINE
+}
+
+enum ScopeType {
+  GLOBAL
+  OFFICE
+  DEPARTMENT
+  TEAM
+  SELF
+}
+
+enum PermissionEffect {
+  ALLOW
+  DENY
+}
+
+enum PayrollStatus {
+  DRAFT
+  PREVIEW
+  PENDING_APPROVAL
+  APPROVED
+  LOCKED
+  PAID
+  REVERSED
+}
+
+enum DisputeStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED
+  REJECTED
+}
+
+enum SalaryComponentType {
+  EARNING
+  DEDUCTION
+  STATUTORY
+  REIMBURSEMENT
+}
+
+// ============================================================================
+// AUTH, USERS, SESSIONS & DYNAMIC RBAC
+// ============================================================================
+
+model User {
+  id                  String    @id @default(cuid())
+  email               String    @unique
+  passwordHash        String
+  isActive            Boolean   @default(true)
+  mfaEnabled          Boolean   @default(false)
+  mfaSecretEncrypted  String?
+  lastLoginAt         DateTime?
+  lastLoginIp         String?
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  deletedAt           DateTime?
+
+  employee            Employee?
+  userRoles           UserRole[]
+  permissionOverrides UserPermissionOverride[]
+  sessions            UserSession[]
+  auditLogs           AuditLog[]               @relation("AuditActor")
+  notifications       Notification[]
+
+  @@index([email])
+  @@index([isActive])
+}
+
+model UserSession {
+  id               String    @id @default(cuid())
+  userId           String
+  refreshTokenHash String    @unique
+  deviceInfo       String?
+  ipAddress        String?
+  userAgent        String?
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  replacedById     String?
+  createdAt        DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Role {
+  id          String    @id @default(cuid())
+  code        String    @unique
+  name        String
+  description String?
+  isSystem    Boolean   @default(false)
+  isDefault   Boolean   @default(false)
+  hierarchy   Int       @default(100) // Lower = higher privilege (Super Admin = 1)
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  rolePermissions RolePermission[]
+  userRoles       UserRole[]
+
+  @@index([code])
+  @@index([isActive])
+}
+
+model Permission {
+  id          String   @id @default(cuid())
+  code        String   @unique // e.g., "departments.create", "payroll.approve"
+  module      String   // e.g., "departments", "payroll", "attendance"
+  action      String   // read, create, edit, delete, approve, reject, export, manage
+  description String?
+  createdAt   DateTime @default(now())
+
+  rolePermissions     RolePermission[]
+  permissionOverrides UserPermissionOverride[]
+
+  @@index([module])
+  @@index([code])
+}
+
+model RolePermission {
+  id           String    @id @default(cuid())
+  roleId       String
+  permissionId String
+  scopeType    ScopeType @default(GLOBAL)
+  createdAt    DateTime  @default(now())
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@index([roleId])
+}
+
+model UserRole {
+  id           String    @id @default(cuid())
+  userId       String
+  roleId       String
+  scopeType    ScopeType @default(GLOBAL)
+  departmentId String?
+  teamId       String?
+  assignedById String?
+  createdAt    DateTime  @default(now())
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role       Role        @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  team       Team?       @relation(fields: [teamId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, roleId, departmentId, teamId])
+  @@index([userId])
+  @@index([roleId])
+  @@index([departmentId])
+  @@index([teamId])
+}
+
+model UserPermissionOverride {
+  id           String           @id @default(cuid())
+  userId       String
+  permissionId String
+  effect       PermissionEffect @default(ALLOW)
+  scopeType    ScopeType        @default(DEPARTMENT)
+  departmentId String?
+  teamId       String?
+  reason       String?
+  grantedById  String?
+  expiresAt    DateTime?
+  createdAt    DateTime         @default(now())
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permission Permission  @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  team       Team?       @relation(fields: [teamId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, permissionId, departmentId, teamId])
+  @@index([userId])
+}
+
+// ============================================================================
+// ORGANIZATION: OFFICES, DEPARTMENTS, TEAMS, EMPLOYEES & TRANSFERS
+// ============================================================================
+
+model Office {
+  id        String   @id @default(cuid())
+  name      String
+  code      String   @unique
+  address   String?
+  city      String?
+  timezone  String   @default("Asia/Kolkata")
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  networks         OfficeNetwork[]
+  employees        Employee[]
+  holidays         HolidayCalendar[]
+  policies         AttendancePolicy[]
+  networkAgents    NetworkAgent[]
+}
+
+model Department {
+  id                  String    @id @default(cuid())
+  code                String    @unique
+  name                String    @unique
+  description         String?
+  isActive            Boolean   @default(true)
+  headEmployeeId      String?
+  hrEmployeeId        String?
+  shiftScheduleId     String?
+  attendancePolicyId  String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  deletedAt           DateTime?
+
+  headEmployee     Employee?         @relation("DepartmentHead", fields: [headEmployeeId], references: [id], onDelete: SetNull)
+  hrEmployee       Employee?         @relation("DepartmentHR", fields: [hrEmployeeId], references: [id], onDelete: SetNull)
+  shiftSchedule    ShiftSchedule?    @relation(fields: [shiftScheduleId], references: [id], onDelete: SetNull)
+  attendancePolicy AttendancePolicy? @relation(fields: [attendancePolicyId], references: [id], onDelete: SetNull)
+
+  teams               Team[]
+  members             DepartmentMember[]
+  employees           Employee[]               @relation("EmployeePrimaryDept")
+  userRoles           UserRole[]
+  permissionOverrides UserPermissionOverride[]
+  holidays            HolidayCalendar[]
+
+  @@index([code])
+  @@index([isActive])
+}
+
+model Team {
+  id                 String    @id @default(cuid())
+  departmentId       String
+  code               String    @unique
+  name               String
+  description        String?
+  leaderEmployeeId   String?
+  attendancePolicyId String?
+  isActive           Boolean   @default(true)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  deletedAt          DateTime?
+
+  department       Department        @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  leaderEmployee   Employee?         @relation("TeamLeader", fields: [leaderEmployeeId], references: [id], onDelete: SetNull)
+  attendancePolicy AttendancePolicy? @relation(fields: [attendancePolicyId], references: [id], onDelete: SetNull)
+
+  members             TeamMember[]
+  employees           Employee[]               @relation("EmployeePrimaryTeam")
+  userRoles           UserRole[]
+  permissionOverrides UserPermissionOverride[]
+
+  @@unique([departmentId, name])
+  @@index([departmentId])
+  @@index([isActive])
+}
+
+model Employee {
+  id                  String         @id @default(cuid())
+  employeeCode        String         @unique // e.g., GFE-0001
+  userId              String?        @unique
+  fullName            String
+  officialEmail       String         @unique
+  mobileNumber        String?
+  profilePhotoKey     String?
+  designation         String?
+  employmentType      EmploymentType @default(FULL_TIME)
+  status              EmployeeStatus @default(ACTIVE)
+  joiningDate         DateTime
+  exitDate            DateTime?
+  departmentId        String?
+  teamId              String?
+  officeId            String?
+  shiftScheduleId     String?
+  emergencyContact    Json?
+  address             Json?
+  // Sensitive fields encrypted at application layer
+  bankDetailsEncrypted String?
+  taxInfoEncrypted     String?
+  panNumberMasked      String?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+  deletedAt           DateTime?
+
+  user          User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  department    Department?    @relation("EmployeePrimaryDept", fields: [departmentId], references: [id], onDelete: SetNull)
+  team          Team?          @relation("EmployeePrimaryTeam", fields: [teamId], references: [id], onDelete: SetNull)
+  office        Office?        @relation(fields: [officeId], references: [id], onDelete: SetNull)
+  shiftSchedule ShiftSchedule? @relation(fields: [shiftScheduleId], references: [id], onDelete: SetNull)
+
+  headedDepartments Department[] @relation("DepartmentHead")
+  hrDepartments     Department[] @relation("DepartmentHR")
+  ledTeams          Team[]       @relation("TeamLeader")
+
+  departmentMemberships DepartmentMember[]
+  teamMemberships       TeamMember[]
+  managerRelations      ReportingRelationship[] @relation("Subordinate")
+  subordinateRelations  ReportingRelationship[] @relation("Manager")
+  transferHistory       EmployeeTransfer[]
+  documents             EmployeeDocument[]
+  devices               EmployeeDevice[]
+  attendanceSessions    AttendanceSession[]
+  attendanceBreaks      AttendanceBreak[]
+  wfhApplications       WFHApplication[]
+  leaveBalances         LeaveBalance[]
+  leaveApplications     LeaveApplication[]
+  activitySessions      ActivitySession[]
+  applicationUsage      ApplicationUsageSummary[]
+  salaries              EmployeeSalary[]
+  payrollEntries        PayrollEntry[]
+  payslips              Payslip[]
+  performanceReviews    PerformanceReview[]     @relation("ReviewSubject")
+  givenReviews          PerformanceReview[]     @relation("ReviewAuthor")
+  payrollDisputes       PayrollDispute[]
+
+  @@index([employeeCode])
+  @@index([departmentId])
+  @@index([teamId])
+  @@index([status])
+}
+
+model DepartmentMember {
+  id           String    @id @default(cuid())
+  departmentId String
+  employeeId   String
+  isPrimary    Boolean   @default(true)
+  joinedAt     DateTime  @default(now())
+  leftAt       DateTime?
+
+  department Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  employee   Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([departmentId, employeeId])
+  @@index([employeeId])
+}
+
+model TeamMember {
+  id         String    @id @default(cuid())
+  teamId     String
+  employeeId String
+  isPrimary  Boolean   @default(true)
+  joinedAt   DateTime  @default(now())
+  leftAt     DateTime?
+
+  team     Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, employeeId])
+  @@index([employeeId])
+}
+
+model ReportingRelationship {
+  id          String    @id @default(cuid())
+  employeeId  String
+  managerId   String
+  isPrimary   Boolean   @default(true)
+  effectiveAt DateTime  @default(now())
+  endedAt     DateTime?
+
+  employee Employee @relation("Subordinate", fields: [employeeId], references: [id], onDelete: Cascade)
+  manager  Employee @relation("Manager", fields: [managerId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, managerId])
+  @@index([managerId])
+}
+
+model EmployeeTransfer {
+  id               String   @id @default(cuid())
+  employeeId       String
+  fromDepartmentId String?
+  toDepartmentId   String?
+  fromTeamId       String?
+  toTeamId         String?
+  fromDesignation  String?
+  toDesignation    String?
+  reason           String?
+  effectiveDate    DateTime
+  transferredById  String?
+  createdAt        DateTime @default(now())
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@index([employeeId])
+  @@index([effectiveDate])
+}
+
+model EmployeeDocument {
+  id           String   @id @default(cuid())
+  employeeId   String
+  docType      String
+  title        String
+  storageKey   String
+  mimeType     String
+  sizeBytes    Int
+  uploadedById String?
+  createdAt    DateTime @default(now())
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@index([employeeId])
+}
+
+model EmployeeDevice {
+  id                String    @id @default(cuid())
+  employeeId        String
+  deviceName        String
+  deviceFingerprint String    @unique
+  macAddress        String?
+  platform          String?
+  isAuthorized      Boolean   @default(false)
+  authorizedById    String?
+  authorizedAt      DateTime?
+  lastSeenAt        DateTime?
+  revokedAt         DateTime?
+  createdAt         DateTime  @default(now())
+
+  employee           Employee            @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  networkEvents      NetworkEvent[]
+  attendanceSessions AttendanceSession[]
+
+  @@index([employeeId])
+  @@index([macAddress])
+}
+
+// ============================================================================
+// SCHEDULES, HOLIDAYS & VERSIONED POLICIES
+// ============================================================================
+
+model ShiftSchedule {
+  id                      String   @id @default(cuid())
+  name                    String   @unique
+  officeStartTime         String   // "09:30"
+  officeEndTime           String   // "18:00"
+  scheduledPresenceMins   Int      @default(480) // 8 hours
+  requiredProductiveMins  Int      @default(435) // 7h 15m (when 45m breaks are paid)
+  breaksPaid              Boolean  @default(true)
+  lateGraceMins           Int      @default(15)
+  earlyExitGraceMins      Int      @default(10)
+  halfDayThresholdMins    Int      @default(240)
+  workingDays             Int[]    @default([1, 2, 3, 4, 5, 6]) // 0=Sun..6=Sat
+  isDefault               Boolean  @default(false)
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  departments Department[]
+  employees   Employee[]
+}
+
+model HolidayCalendar {
+  id           String   @id @default(cuid())
+  officeId     String?
+  departmentId String?
+  name         String
+  date         DateTime @db.Date
+  isPaid       Boolean  @default(true)
+  isOptional   Boolean  @default(false)
+  year         Int
+  createdAt    DateTime @default(now())
+
+  office     Office?     @relation(fields: [officeId], references: [id], onDelete: SetNull)
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+
+  @@unique([date, officeId, departmentId])
+  @@index([year])
+}
+
+model AttendancePolicy {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  officeId    String?
+  isDefault   Boolean  @default(false)
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  office      Office?                   @relation(fields: [officeId], references: [id], onDelete: SetNull)
+  versions    AttendancePolicyVersion[]
+  departments Department[]
+  teams       Team[]
+}
+
+model AttendancePolicyVersion {
+  id                        String   @id @default(cuid())
+  policyId                  String
+  versionNumber             Int
+  isActive                  Boolean  @default(true)
+  // Attendance rules
+  requireOfficeWifi         Boolean  @default(true)
+  requireCheckInImage       Boolean  @default(true)
+  imageRetentionDays        Int      @default(90)
+  // Presence vs Productive hours
+  scheduledPresenceMins     Int      @default(480)
+  requiredProductiveMins    Int      @default(435)
+  breaksPaid                Boolean  @default(true)
+  lateGraceMins             Int      @default(15)
+  earlyExitGraceMins        Int      @default(10)
+  allowDeficitCarryForward  Boolean  @default(false) // Enforced false by default
+  allowOvertimeOffset       Boolean  @default(false)
+  // Break rules
+  shortBreakCount           Int      @default(2)
+  shortBreakDurationMins    Int      @default(15)
+  lunchDurationMins         Int      @default(15)
+  firstBreakEligibilityMins Int      @default(90)
+  minGapBetweenBreaksMins   Int      @default(60)
+  maxSimultaneousBreaks     Int      @default(2)
+  breakConcurrencyScope     ScopeType @default(OFFICE)
+  breakGracePeriodMins      Int      @default(3)
+  autoBreakOnDisconnect     Boolean  @default(true)
+  disconnectGraceMins       Int      @default(5)
+  // WFH rules
+  wfhApprovalChain          String[] @default(["TEAM_LEADER", "DEPARTMENT_HEAD", "HR"])
+  // Activity rules
+  activityMonitoringEnabled Boolean  @default(false)
+  idleThresholdMins         Int      @default(15)
+  idleGraceMins             Int      @default(2)
+  excludeIdleFromProductive Boolean  @default(false)
+  approvedApps              String[] @default(["GFE ERP", "VS Code", "Google Workspace", "Slack", "Microsoft Excel"])
+  activityRetentionDays     Int      @default(60)
+  // Payroll rules
+  deductUnverifiedDisconnect Boolean @default(false)
+  overtimeMultiplier        Decimal  @default(1.50) @db.Decimal(4, 2)
+  effectiveFrom             DateTime @default(now())
+  createdById               String?
+  changeReason              String?
+  createdAt                 DateTime @default(now())
+
+  policy             AttendancePolicy    @relation(fields: [policyId], references: [id], onDelete: Restrict)
+  attendanceSessions AttendanceSession[]
+  payrollRuns        PayrollRun[]
+
+  @@unique([policyId, versionNumber])
+  @@index([policyId, isActive])
+}
+
+// ============================================================================
+// SMART OFFICE NETWORK & AGENT
+// ============================================================================
+
+model OfficeNetwork {
+  id              String   @id @default(cuid())
+  officeId        String
+  name            String   // e.g., "Airtel Fibre Primary"
+  ispName         String?  // "Airtel"
+  allowedPublicIps String[] @default([])
+  subnetCidr      String?
+  routerType      String   @default("AGENT_MANAGED") // AGENT_MANAGED, OPENWRT, MIKROTIK, UNIFI, GENERIC_SNMP
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  office Office         @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  agents NetworkAgent[]
+
+  @@index([officeId])
+}
+
+model NetworkAgent {
+  id              String    @id @default(cuid())
+  officeId        String
+  officeNetworkId String?
+  name            String
+  agentKey        String    @unique
+  secretHash      String
+  status          String    @default("UNKNOWN") // ONLINE, DEGRADED, OFFLINE, UNKNOWN
+  lastHeartbeatAt DateTime?
+  version         String?
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  office        Office         @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  officeNetwork OfficeNetwork? @relation(fields: [officeNetworkId], references: [id], onDelete: SetNull)
+  events        NetworkEvent[]
+
+  @@index([officeId])
+  @@index([status])
+}
+
+model NetworkEvent {
+  id             String           @id @default(cuid())
+  idempotencyKey String           @unique
+  agentId        String
+  deviceId       String?
+  macAddress     String?
+  ipAddress      String?
+  eventType      NetworkEventType
+  confidence     Decimal          @default(1.00) @db.Decimal(3, 2)
+  rawPayload     Json?
+  eventTimestamp DateTime
+  receivedAt     DateTime         @default(now())
+  processed      Boolean          @default(false)
+
+  agent  NetworkAgent    @relation(fields: [agentId], references: [id], onDelete: Restrict)
+  device EmployeeDevice? @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+
+  @@index([agentId, eventTimestamp])
+  @@index([deviceId, eventTimestamp])
+  @@index([eventType])
+}
+
+// ============================================================================
+// ATTENDANCE SESSIONS, BREAKS & EVENTS
+// ============================================================================
+
+model AttendanceSession {
+  id                    String           @id @default(cuid())
+  employeeId            String
+  workDate              DateTime         @db.Date
+  policyVersionId       String
+  deviceId              String?
+  wfhApplicationId      String?
+  state                 AttendanceState  @default(NOT_CHECKED_IN)
+  method                AttendanceMethod @default(OFFICE_WIFI_IMAGE)
+  checkInAt             DateTime?
+  checkOutAt            DateTime?
+  checkInIp             String?
+  checkInImageKey       String?
+  checkInImageHash      String?          @unique // Prevents image reuse
+  checkOutImageKey      String?
+  // Snapshotted policy durations (immutable historical calculation)
+  requiredProductiveMins Int             @default(435)
+  scheduledPresenceMins Int              @default(480)
+  // Calculated daily metrics (NEVER carry deficits to next day)
+  grossPresenceMins     Int              @default(0)
+  totalBreakMins        Int              @default(0)
+  totalLunchMins        Int              @default(0)
+  totalIdleMins         Int              @default(0)
+  productiveMins        Int              @default(0)
+  deficitMins           Int              @default(0)
+  overtimeMins          Int              @default(0)
+  lateArrivalMins       Int              @default(0)
+  earlyDepartureMins    Int              @default(0)
+  pendingDisconnectAt   DateTime?
+  isCorrected           Boolean          @default(false)
+  correctionReason      String?
+  correctedById         String?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  employee       Employee                @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  policyVersion  AttendancePolicyVersion @relation(fields: [policyVersionId], references: [id], onDelete: Restrict)
+  device         EmployeeDevice?         @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  wfhApplication WFHApplication?         @relation(fields: [wfhApplicationId], references: [id], onDelete: SetNull)
+  breaks         AttendanceBreak[]
+  events         AttendanceEvent[]
+
+  @@unique([employeeId, workDate])
+  @@index([workDate])
+  @@index([state])
+  @@index([employeeId, workDate])
+}
+
+model AttendanceBreak {
+  id           String      @id @default(cuid())
+  sessionId    String
+  employeeId   String
+  type         BreakType
+  source       BreakSource @default(EMPLOYEE_MANUAL)
+  startedAt    DateTime
+  endedAt      DateTime?
+  durationMins Int?
+  reason       String?
+  approvedById String?
+  isActive     Boolean     @default(true)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  session  AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  employee Employee          @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@index([sessionId])
+  @@index([employeeId, isActive])
+  @@index([isActive])
+}
+
+model AttendanceEvent {
+  id         String           @id @default(cuid())
+  sessionId  String
+  fromState  AttendanceState?
+  toState    AttendanceState
+  eventType  String
+  source     String           // WEB, MOBILE, NETWORK_AGENT, HR_ADMIN, SYSTEM
+  actorId    String?
+  metadata   Json?
+  occurredAt DateTime         @default(now())
+
+  session AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+
+  @@index([sessionId, occurredAt])
+}
+
+// ============================================================================
+// WORK FROM HOME (WFH)
+// ============================================================================
+
+model WFHApplication {
+  id            String          @id @default(cuid())
+  employeeId    String
+  wfhDate       DateTime        @db.Date // Date-specific authorization
+  durationType  WfhDurationType @default(FULL_DAY)
+  reason        String
+  attachmentKey String?
+  status        ApprovalStatus  @default(PENDING)
+  currentStep   Int             @default(0)
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  employee           Employee            @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  approvals          WFHApproval[]
+  attendanceSessions AttendanceSession[]
+
+  @@unique([employeeId, wfhDate])
+  @@index([wfhDate, status])
+  @@index([employeeId])
+}
+
+model WFHApproval {
+  id            String         @id @default(cuid())
+  applicationId String
+  stepOrder     Int
+  stepRole      String         // TEAM_LEADER, DEPARTMENT_HEAD, HR
+  approverId    String?
+  status        ApprovalStatus @default(PENDING)
+  comment       String?
+  decidedAt     DateTime?
+  createdAt     DateTime       @default(now())
+
+  application WFHApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId])
+  @@index([status])
+}
+
+// ============================================================================
+// LEAVE MANAGEMENT
+// ============================================================================
+
+model LeaveType {
+  id                String   @id @default(cuid())
+  code              String   @unique
+  name              String
+  isPaid            Boolean  @default(true)
+  annualEntitlement Decimal  @default(12.00) @db.Decimal(5, 2)
+  accrualPerMonth   Decimal  @default(1.00) @db.Decimal(5, 2)
+  maxCarryForward   Decimal  @default(0.00) @db.Decimal(5, 2)
+  encashable        Boolean  @default(false)
+  requiresDocument  Boolean  @default(false)
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+
+  balances     LeaveBalance[]
+  applications LeaveApplication[]
+}
+
+model LeaveBalance {
+  id           String   @id @default(cuid())
+  employeeId   String
+  leaveTypeId  String
+  year         Int
+  allocated    Decimal  @default(0.00) @db.Decimal(6, 2)
+  carriedOver  Decimal  @default(0.00) @db.Decimal(6, 2)
+  used         Decimal  @default(0.00) @db.Decimal(6, 2)
+  pending      Decimal  @default(0.00) @db.Decimal(6, 2)
+  updatedAt    DateTime @updatedAt
+
+  employee  Employee  @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  leaveType LeaveType @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+
+  @@unique([employeeId, leaveTypeId, year])
+  @@index([employeeId, year])
+}
+
+model LeaveApplication {
+  id            String         @id @default(cuid())
+  employeeId    String
+  leaveTypeId   String
+  startDate     DateTime       @db.Date
+  endDate       DateTime       @db.Date
+  totalDays     Decimal        @db.Decimal(5, 2)
+  reason        String
+  attachmentKey String?
+  status        ApprovalStatus @default(PENDING)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  employee  Employee        @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  leaveType LeaveType       @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+  approvals LeaveApproval[]
+
+  @@index([employeeId, startDate, endDate])
+  @@index([status])
+}
+
+model LeaveApproval {
+  id            String         @id @default(cuid())
+  applicationId String
+  stepOrder     Int
+  approverId    String?
+  status        ApprovalStatus @default(PENDING)
+  comment       String?
+  decidedAt     DateTime?
+  createdAt     DateTime       @default(now())
+
+  application LeaveApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId])
+}
+
+// ============================================================================
+// TRANSPARENT EMPLOYEE ACTIVITY MONITORING
+// ============================================================================
+
+model ActivitySession {
+  id           String        @id @default(cuid())
+  employeeId   String
+  workDate     DateTime      @db.Date
+  state        ActivityState @default(ACTIVE)
+  startedAt    DateTime
+  endedAt      DateTime?
+  durationSecs Int           @default(0)
+  source       String        @default("ENDPOINT_AGENT")
+  deviceId     String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@index([employeeId, workDate])
+  @@index([state])
+}
+
+model ApplicationUsageSummary {
+  id           String   @id @default(cuid())
+  employeeId   String
+  workDate     DateTime @db.Date
+  appName      String
+  category     String   @default("WORK")
+  isApproved   Boolean  @default(true)
+  durationSecs Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@unique([employeeId, workDate, appName])
+  @@index([employeeId, workDate])
+}
+
+// ============================================================================
+// PAYROLL, SALARIES, PAYSLIPS & DISPUTES (DECIMAL-SAFE)
+// ============================================================================
+
+model PayrollStructure {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  isDefault   Boolean  @default(false)
+  components  Json     // Array of { code, name, type, calcMode: 'PERCENT_OF_BASIC'|'PERCENT_OF_GROSS'|'FIXED', value }
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  salaries EmployeeSalary[]
+}
+
+model EmployeeSalary {
+  id                String    @id @default(cuid())
+  employeeId        String
+  structureId       String?
+  monthlyGross      Decimal   @db.Decimal(14, 2)
+  basicSalary       Decimal   @db.Decimal(14, 2)
+  hra               Decimal   @default(0.00) @db.Decimal(14, 2)
+  allowances        Decimal   @default(0.00) @db.Decimal(14, 2)
+  pfApplicable      Boolean   @default(false)
+  esiApplicable     Boolean   @default(false)
+  ptApplicable      Boolean   @default(true)
+  effectiveFrom     DateTime  @db.Date
+  effectiveTo       DateTime? @db.Date
+  isCurrent         Boolean   @default(true)
+  createdById       String?
+  createdAt         DateTime  @default(now())
+
+  employee  Employee          @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  structure PayrollStructure? @relation(fields: [structureId], references: [id], onDelete: SetNull)
+
+  @@index([employeeId, isCurrent])
+}
+
+model PayrollPeriod {
+  id           String    @id @default(cuid())
+  year         Int
+  month        Int       // 1..12
+  startDate    DateTime  @db.Date
+  endDate      DateTime  @db.Date
+  totalDays    Int
+  workingDays  Int
+  status       String    @default("OPEN") // OPEN, LOCKED, CLOSED
+  createdAt    DateTime  @default(now())
+
+  runs PayrollRun[]
+
+  @@unique([year, month])
+}
+
+model PayrollRun {
+  id              String        @id @default(cuid())
+  periodId        String
+  policyVersionId String?
+  status          PayrollStatus @default(DRAFT)
+  totalGross      Decimal       @default(0.00) @db.Decimal(16, 2)
+  totalDeductions Decimal       @default(0.00) @db.Decimal(16, 2)
+  totalNet        Decimal       @default(0.00) @db.Decimal(16, 2)
+  employeeCount   Int           @default(0)
+  notes           String?
+  createdById     String?
+  approvedById    String?
+  approvedAt      DateTime?
+  lockedAt        DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  period        PayrollPeriod            @relation(fields: [periodId], references: [id], onDelete: Restrict)
+  policyVersion AttendancePolicyVersion? @relation(fields: [policyVersionId], references: [id], onDelete: SetNull)
+  entries       PayrollEntry[]
+
+  @@index([periodId, status])
+}
+
+model PayrollEntry {
+  id                   String        @id @default(cuid())
+  payrollRunId         String
+  employeeId           String
+  periodYear           Int
+  periodMonth          Int
+  monthlyGrossSnapshot Decimal       @db.Decimal(14, 2)
+  scheduledWorkingDays Int
+  payableDays          Decimal       @db.Decimal(5, 2)
+  paidLeaveDays        Decimal       @default(0.00) @db.Decimal(5, 2)
+  unpaidLeaveDays      Decimal       @default(0.00) @db.Decimal(5, 2)
+  requiredMins         Int           @default(0)
+  actualProductiveMins Int           @default(0)
+  totalBreakMins       Int           @default(0)
+  totalDeficitMins     Int           @default(0)
+  approvedOvertimeMins Int           @default(0)
+  // Earnings & Deductions (Decimal-safe)
+  basicAmount          Decimal       @db.Decimal(14, 2)
+  hraAmount            Decimal       @db.Decimal(14, 2)
+  allowanceAmount      Decimal       @db.Decimal(14, 2)
+  bonusAmount          Decimal       @default(0.00) @db.Decimal(14, 2)
+  overtimeAmount       Decimal       @default(0.00) @db.Decimal(14, 2)
+  grossEarnings        Decimal       @db.Decimal(14, 2)
+  pfDeduction          Decimal       @default(0.00) @db.Decimal(14, 2)
+  esiDeduction         Decimal       @default(0.00) @db.Decimal(14, 2)
+  ptDeduction          Decimal       @default(0.00) @db.Decimal(14, 2)
+  unpaidLeaveDeduction Decimal       @default(0.00) @db.Decimal(14, 2)
+  deficitDeduction     Decimal       @default(0.00) @db.Decimal(14, 2)
+  otherDeductions      Decimal       @default(0.00) @db.Decimal(14, 2)
+  totalDeductions      Decimal       @db.Decimal(14, 2)
+  netPayable           Decimal       @db.Decimal(14, 2)
+  breakdown            Json
+  status               PayrollStatus @default(DRAFT)
+  createdAt            DateTime      @default(now())
+
+  payrollRun PayrollRun       @relation(fields: [payrollRunId], references: [id], onDelete: Restrict)
+  employee   Employee         @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  payslip    Payslip?
+  disputes   PayrollDispute[]
+
+  @@unique([payrollRunId, employeeId])
+  @@index([employeeId, periodYear, periodMonth])
+}
+
+model Payslip {
+  id            String   @id @default(cuid())
+  payslipNumber String   @unique
+  entryId       String   @unique
+  employeeId    String
+  periodYear    Int
+  periodMonth   Int
+  pdfStorageKey String?
+  netPayable    Decimal  @db.Decimal(14, 2)
+  paymentStatus String   @default("UNPAID") // UNPAID, PROCESSING, PAID
+  generatedAt   DateTime @default(now())
+
+  entry    PayrollEntry @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  employee Employee     @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@index([employeeId, periodYear, periodMonth])
+}
+
+model PayrollDispute {
+  id           String        @id @default(cuid())
+  entryId      String
+  employeeId   String
+  reason       String
+  status       DisputeStatus @default(OPEN)
+  resolution   String?
+  resolvedById String?
+  resolvedAt   DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  entry    PayrollEntry @relation(fields: [entryId], references: [id], onDelete: Restrict)
+  employee Employee     @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@index([employeeId])
+  @@index([status])
+}
+
+// ============================================================================
+// PERFORMANCE MANAGEMENT
+// ============================================================================
+
+model PerformanceReview {
+  id           String   @id @default(cuid())
+  employeeId   String
+  reviewerId   String
+  periodLabel  String   // e.g., "Q4 2026"
+  rating       Decimal  @db.Decimal(3, 2) // 1.00..5.00
+  goalsMet     Json?
+  strengths    String?
+  improvements String?
+  status       String   @default("SUBMITTED") // DRAFT, SUBMITTED, ACKNOWLEDGED
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  employee Employee @relation("ReviewSubject", fields: [employeeId], references: [id], onDelete: Restrict)
+  reviewer Employee @relation("ReviewAuthor", fields: [reviewerId], references: [id], onDelete: Restrict)
+
+  @@index([employeeId])
+}
+
+// ============================================================================
+// IMMUTABLE AUDIT LOGS & NOTIFICATIONS
+// ============================================================================
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actorEmail String?
+  action     String   // e.g., "ROLE_UPDATED", "ATTENDANCE_CORRECTED", "PAYROLL_LOCKED"
+  module     String
+  entityType String
+  entityId   String?
+  beforeData Json?
+  afterData  Json?
+  reason     String?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([module, createdAt])
+  @@index([entityType, entityId])
+  @@index([actorId])
+  @@index([createdAt])
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  title     String
+  message   String
+  type      String    @default("INFO") // INFO, WARNING, ALERT, APPROVAL
+  link      String?
+  isRead    Boolean   @default(false)
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@index([createdAt])
+}

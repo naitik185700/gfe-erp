@@ -1,0 +1,494 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { PayrollStatus } from '@prisma/client';
+import Decimal from 'decimal.js';
+import PDFDocument from 'pdfkit';
+import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
+import { StorageService } from '../common/storage.service';
+import { AuthenticatedUser } from '../rbac/permissions.decorator';
+
+/**
+ * Decimal-safe Indian payroll calculation helper.
+ * NEVER uses floating-point arithmetic for salary/deduction/net amounts.
+ */
+export function computeEmployeePayroll(params: {
+  monthlyGross: Decimal.Value;
+  basicSalary: Decimal.Value;
+  hra: Decimal.Value;
+  allowances: Decimal.Value;
+  scheduledWorkingDays: number;
+  paidLeaveDays: number;
+  unpaidLeaveDays: number;
+  totalDeficitMins: number;
+  approvedOvertimeMins: number;
+  requiredDailyMins: number;
+  overtimeMultiplier: Decimal.Value;
+  pfApplicable: boolean;
+  esiApplicable: boolean;
+  ptApplicable: boolean;
+  deductDeficit: boolean;
+  bonusAmount?: Decimal.Value;
+  otherDeductions?: Decimal.Value;
+}) {
+  const gross = new Decimal(params.monthlyGross);
+  const basic = new Decimal(params.basicSalary);
+  const hra = new Decimal(params.hra);
+  const allowances = new Decimal(params.allowances);
+  const bonus = new Decimal(params.bonusAmount ?? 0);
+  const otherDed = new Decimal(params.otherDeductions ?? 0);
+  const workingDays = new Decimal(Math.max(1, params.scheduledWorkingDays));
+  const unpaidDays = new Decimal(params.unpaidLeaveDays);
+  const payableDays = Decimal.max(0, workingDays.minus(unpaidDays));
+
+  const perDayAmount = gross.div(workingDays);
+  const perMinuteAmount = perDayAmount.div(Math.max(1, params.requiredDailyMins));
+
+  const unpaidLeaveDeduction = perDayAmount.mul(unpaidDays).toDecimalPlaces(2);
+  const deficitDeduction = params.deductDeficit
+    ? perMinuteAmount.mul(params.totalDeficitMins).toDecimalPlaces(2)
+    : new Decimal(0);
+
+  const overtimeAmount = perMinuteAmount
+    .mul(params.approvedOvertimeMins)
+    .mul(params.overtimeMultiplier)
+    .toDecimalPlaces(2);
+
+  // Indian statutory defaults (configurable via employee salary flags)
+  const pfDeduction = params.pfApplicable ? basic.mul(0.12).toDecimalPlaces(2) : new Decimal(0);
+  const esiDeduction =
+    params.esiApplicable && gross.lte(21000) ? gross.mul(0.0075).toDecimalPlaces(2) : new Decimal(0);
+  const ptDeduction = params.ptApplicable ? new Decimal(200) : new Decimal(0);
+
+  const grossEarnings = basic.plus(hra).plus(allowances).plus(bonus).plus(overtimeAmount).toDecimalPlaces(2);
+  const totalDeductions = pfDeduction
+    .plus(esiDeduction)
+    .plus(ptDeduction)
+    .plus(unpaidLeaveDeduction)
+    .plus(deficitDeduction)
+    .plus(otherDed)
+    .toDecimalPlaces(2);
+
+  const netPayable = Decimal.max(0, grossEarnings.minus(totalDeductions)).toDecimalPlaces(2);
+
+  return {
+    payableDays: payableDays.toDecimalPlaces(2).toString(),
+    basicAmount: basic.toDecimalPlaces(2).toString(),
+    hraAmount: hra.toDecimalPlaces(2).toString(),
+    allowanceAmount: allowances.toDecimalPlaces(2).toString(),
+    bonusAmount: bonus.toDecimalPlaces(2).toString(),
+    overtimeAmount: overtimeAmount.toString(),
+    grossEarnings: grossEarnings.toString(),
+    pfDeduction: pfDeduction.toString(),
+    esiDeduction: esiDeduction.toString(),
+    ptDeduction: ptDeduction.toString(),
+    unpaidLeaveDeduction: unpaidLeaveDeduction.toString(),
+    deficitDeduction: deficitDeduction.toString(),
+    otherDeductions: otherDed.toDecimalPlaces(2).toString(),
+    totalDeductions: totalDeductions.toString(),
+    netPayable: netPayable.toString(),
+  };
+}
+
+@Injectable()
+export class PayrollService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+    private readonly storage: StorageService,
+  ) {}
+
+  async setEmployeeSalary(
+    actor: AuthenticatedUser,
+    dto: {
+      employeeId: string;
+      monthlyGross: number;
+      basicSalary?: number;
+      hra?: number;
+      allowances?: number;
+      pfApplicable?: boolean;
+      esiApplicable?: boolean;
+      ptApplicable?: boolean;
+      effectiveFrom: string;
+    },
+  ) {
+    const gross = new Decimal(dto.monthlyGross);
+    const basic = dto.basicSalary !== undefined ? new Decimal(dto.basicSalary) : gross.mul(0.5).toDecimalPlaces(2);
+    const hra = dto.hra !== undefined ? new Decimal(dto.hra) : gross.mul(0.2).toDecimalPlaces(2);
+    const allowances =
+      dto.allowances !== undefined
+        ? new Decimal(dto.allowances)
+        : Decimal.max(0, gross.minus(basic).minus(hra)).toDecimalPlaces(2);
+
+    const salary = await this.prisma.$transaction(async (tx) => {
+      await tx.employeeSalary.updateMany({
+        where: { employeeId: dto.employeeId, isCurrent: true },
+        data: { isCurrent: false, effectiveTo: new Date(dto.effectiveFrom) },
+      });
+      const created = await tx.employeeSalary.create({
+        data: {
+          employeeId: dto.employeeId,
+          monthlyGross: gross.toString(),
+          basicSalary: basic.toString(),
+          hra: hra.toString(),
+          allowances: allowances.toString(),
+          pfApplicable: dto.pfApplicable ?? false,
+          esiApplicable: dto.esiApplicable ?? false,
+          ptApplicable: dto.ptApplicable ?? true,
+          effectiveFrom: new Date(dto.effectiveFrom),
+          isCurrent: true,
+          createdById: actor.id,
+        },
+      });
+      await this.audit.log(
+        {
+          actorId: actor.id,
+          actorEmail: actor.email,
+          action: 'EMPLOYEE_SALARY_CONFIGURED',
+          module: 'payroll',
+          entityType: 'EmployeeSalary',
+          entityId: created.id,
+          afterData: { employeeId: dto.employeeId, monthlyGross: gross.toString() },
+        },
+        tx,
+      );
+      return created;
+    });
+
+    return salary;
+  }
+
+  async runPayroll(actor: AuthenticatedUser, dto: { year: number; month: number; notes?: string }) {
+    if (dto.month < 1 || dto.month > 12) throw new BadRequestException('Invalid payroll month');
+
+    const startDate = new Date(Date.UTC(dto.year, dto.month - 1, 1));
+    const endDate = new Date(Date.UTC(dto.year, dto.month, 0));
+    const totalDays = endDate.getUTCDate();
+    const workingDays = Math.max(1, totalDays - 4); // Approximate Sundays; customizable via period
+
+    const period = await this.prisma.payrollPeriod.upsert({
+      where: { year_month: { year: dto.year, month: dto.month } },
+      update: {},
+      create: { year: dto.year, month: dto.month, startDate, endDate, totalDays, workingDays },
+    });
+
+    if (period.status === 'LOCKED' || period.status === 'CLOSED') {
+      throw new ConflictException('Payroll period is locked and cannot be recalculated');
+    }
+
+    const activePolicy = await this.prisma.attendancePolicyVersion.findFirst({
+      where: { isActive: true },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const employees = await this.prisma.employee.findMany({
+      where: { status: { in: ['ACTIVE', 'PROBATION', 'NOTICE_PERIOD'] }, deletedAt: null },
+      include: {
+        salaries: { where: { isCurrent: true }, take: 1 },
+        attendanceSessions: {
+          where: { workDate: { gte: startDate, lte: endDate } },
+        },
+        leaveApplications: {
+          where: {
+            status: 'APPROVED',
+            startDate: { lte: endDate },
+            endDate: { gte: startDate },
+          },
+          include: { leaveType: true },
+        },
+      },
+    });
+
+    const run = await this.prisma.$transaction(async (tx) => {
+      const createdRun = await tx.payrollRun.create({
+        data: {
+          periodId: period.id,
+          policyVersionId: activePolicy?.id ?? null,
+          status: PayrollStatus.PREVIEW,
+          notes: dto.notes ?? null,
+          createdById: actor.id,
+        },
+      });
+
+      let sumGross = new Decimal(0);
+      let sumDeductions = new Decimal(0);
+      let sumNet = new Decimal(0);
+      let count = 0;
+
+      for (const emp of employees) {
+        const salary = emp.salaries[0];
+        if (!salary) continue;
+
+        const requiredMins = emp.attendanceSessions.reduce((s, a) => s + a.requiredProductiveMins, 0);
+        const actualProductiveMins = emp.attendanceSessions.reduce((s, a) => s + a.productiveMins, 0);
+        const totalBreakMins = emp.attendanceSessions.reduce(
+          (s, a) => s + a.totalBreakMins + a.totalLunchMins,
+          0,
+        );
+        const totalDeficitMins = emp.attendanceSessions.reduce((s, a) => s + a.deficitMins, 0);
+        const approvedOvertimeMins = emp.attendanceSessions.reduce((s, a) => s + a.overtimeMins, 0);
+
+        const paidLeaveDays = emp.leaveApplications
+          .filter((l) => l.leaveType.isPaid)
+          .reduce((s, l) => s + Number(l.totalDays), 0);
+        const unpaidLeaveDays = emp.leaveApplications
+          .filter((l) => !l.leaveType.isPaid)
+          .reduce((s, l) => s + Number(l.totalDays), 0);
+
+        const calc = computeEmployeePayroll({
+          monthlyGross: salary.monthlyGross.toString(),
+          basicSalary: salary.basicSalary.toString(),
+          hra: salary.hra.toString(),
+          allowances: salary.allowances.toString(),
+          scheduledWorkingDays: period.workingDays,
+          paidLeaveDays,
+          unpaidLeaveDays,
+          totalDeficitMins,
+          approvedOvertimeMins,
+          requiredDailyMins: activePolicy?.requiredProductiveMins ?? 435,
+          overtimeMultiplier: activePolicy?.overtimeMultiplier.toString() ?? '1.50',
+          pfApplicable: salary.pfApplicable,
+          esiApplicable: salary.esiApplicable,
+          ptApplicable: salary.ptApplicable,
+          deductDeficit: false, // Transparent opt-in only; never deduct arbitrarily
+        });
+
+        await tx.payrollEntry.create({
+          data: {
+            payrollRunId: createdRun.id,
+            employeeId: emp.id,
+            periodYear: dto.year,
+            periodMonth: dto.month,
+            monthlyGrossSnapshot: salary.monthlyGross.toString(),
+            scheduledWorkingDays: period.workingDays,
+            payableDays: calc.payableDays,
+            paidLeaveDays: paidLeaveDays.toFixed(2),
+            unpaidLeaveDays: unpaidLeaveDays.toFixed(2),
+            requiredMins,
+            actualProductiveMins,
+            totalBreakMins,
+            totalDeficitMins,
+            approvedOvertimeMins,
+            basicAmount: calc.basicAmount,
+            hraAmount: calc.hraAmount,
+            allowanceAmount: calc.allowanceAmount,
+            bonusAmount: calc.bonusAmount,
+            overtimeAmount: calc.overtimeAmount,
+            grossEarnings: calc.grossEarnings,
+            pfDeduction: calc.pfDeduction,
+            esiDeduction: calc.esiDeduction,
+            ptDeduction: calc.ptDeduction,
+            unpaidLeaveDeduction: calc.unpaidLeaveDeduction,
+            deficitDeduction: calc.deficitDeduction,
+            otherDeductions: calc.otherDeductions,
+            totalDeductions: calc.totalDeductions,
+            netPayable: calc.netPayable,
+            breakdown: calc,
+            status: PayrollStatus.PREVIEW,
+          },
+        });
+
+        sumGross = sumGross.plus(calc.grossEarnings);
+        sumDeductions = sumDeductions.plus(calc.totalDeductions);
+        sumNet = sumNet.plus(calc.netPayable);
+        count++;
+      }
+
+      const finalized = await tx.payrollRun.update({
+        where: { id: createdRun.id },
+        data: {
+          totalGross: sumGross.toDecimalPlaces(2).toString(),
+          totalDeductions: sumDeductions.toDecimalPlaces(2).toString(),
+          totalNet: sumNet.toDecimalPlaces(2).toString(),
+          employeeCount: count,
+        },
+        include: { entries: { include: { employee: { select: { employeeCode: true, fullName: true } } } } },
+      });
+
+      await this.audit.log(
+        {
+          actorId: actor.id,
+          actorEmail: actor.email,
+          action: 'PAYROLL_RUN_CREATED',
+          module: 'payroll',
+          entityType: 'PayrollRun',
+          entityId: finalized.id,
+          afterData: { year: dto.year, month: dto.month, totalNet: finalized.totalNet.toString(), count },
+        },
+        tx,
+      );
+
+      return finalized;
+    });
+
+    return run;
+  }
+
+  async approveAndLockRun(actor: AuthenticatedUser, runId: string) {
+    const run = await this.prisma.payrollRun.findUnique({
+      where: { id: runId },
+      include: { entries: { include: { employee: true } } },
+    });
+    if (!run) throw new NotFoundException('Payroll run not found');
+    if (run.status === PayrollStatus.LOCKED || run.status === PayrollStatus.PAID) {
+      throw new ConflictException('Payroll run is already locked');
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const r = await tx.payrollRun.update({
+        where: { id: runId },
+        data: {
+          status: PayrollStatus.LOCKED,
+          approvedById: actor.id,
+          approvedAt: new Date(),
+          lockedAt: new Date(),
+        },
+      });
+      await tx.payrollEntry.updateMany({
+        where: { payrollRunId: runId },
+        data: { status: PayrollStatus.LOCKED },
+      });
+      await tx.payrollPeriod.update({
+        where: { id: run.periodId },
+        data: { status: 'LOCKED' },
+      });
+
+      for (const entry of run.entries) {
+        const payslipNumber = `GFE-PS-${entry.periodYear}${String(entry.periodMonth).padStart(2, '0')}-${entry.employee.employeeCode}`;
+        await tx.payslip.upsert({
+          where: { entryId: entry.id },
+          update: {},
+          create: {
+            payslipNumber,
+            entryId: entry.id,
+            employeeId: entry.employeeId,
+            periodYear: entry.periodYear,
+            periodMonth: entry.periodMonth,
+            netPayable: entry.netPayable,
+            paymentStatus: 'UNPAID',
+          },
+        });
+      }
+
+      await this.audit.log(
+        {
+          actorId: actor.id,
+          actorEmail: actor.email,
+          action: 'PAYROLL_LOCKED_AND_PAYSLIPS_GENERATED',
+          module: 'payroll',
+          entityType: 'PayrollRun',
+          entityId: runId,
+        },
+        tx,
+      );
+
+      return r;
+    });
+
+    return updated;
+  }
+
+  listRuns() {
+    return this.prisma.payrollRun.findMany({
+      orderBy: { createdAt: 'desc' },
+      include: { period: true, _count: { select: { entries: true } } },
+    });
+  }
+
+  async listPayslips(user: AuthenticatedUser) {
+    const canReadAll = user.isSuperAdmin || Boolean(user.permissions['payslips.read_all']?.scopes.length);
+    const where = canReadAll ? {} : { employeeId: user.employeeId ?? '__none__' };
+    return this.prisma.payslip.findMany({
+      where,
+      orderBy: [{ periodYear: 'desc' }, { periodMonth: 'desc' }],
+      include: {
+        employee: {
+          select: {
+            employeeCode: true,
+            fullName: true,
+            designation: true,
+            department: { select: { name: true } },
+          },
+        },
+        entry: true,
+      },
+    });
+  }
+
+  async generatePayslipPdfBuffer(user: AuthenticatedUser, payslipId: string): Promise<{ filename: string; buffer: Buffer }> {
+    const payslip = await this.prisma.payslip.findUnique({
+      where: { id: payslipId },
+      include: {
+        employee: { include: { department: true } },
+        entry: true,
+      },
+    });
+    if (!payslip) throw new NotFoundException('Payslip not found');
+
+    const canReadAll = user.isSuperAdmin || Boolean(user.permissions['payslips.read_all']?.scopes.length);
+    if (!canReadAll && payslip.employeeId !== user.employeeId) {
+      throw new ForbiddenException('Not authorized to view this payslip');
+    }
+
+    const doc = new PDFDocument({ margin: 50 });
+    const chunks: Buffer[] = [];
+    doc.on('data', (chunk: Buffer) => chunks.push(chunk));
+
+    const done = new Promise<Buffer>((resolve) => {
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+    });
+
+    doc.fontSize(20).fillColor('#0f172a').text('GUARDIAN FINANCIAL EXPERTS', { align: 'center' });
+    doc.fontSize(10).fillColor('#475569').text('Enterprise Payslip — Confidential', { align: 'center' });
+    doc.moveDown(1.5);
+
+    doc.fontSize(11).fillColor('#0f172a');
+    doc.text(`Payslip No: ${payslip.payslipNumber}`);
+    doc.text(`Period: ${payslip.periodYear}-${String(payslip.periodMonth).padStart(2, '0')}`);
+    doc.text(`Employee: ${payslip.employee.fullName} (${payslip.employee.employeeCode})`);
+    doc.text(`Department: ${payslip.employee.department?.name || 'N/A'} | Designation: ${payslip.employee.designation || 'N/A'}`);
+    doc.text(`Payable Days: ${payslip.entry.payableDays} / ${payslip.entry.scheduledWorkingDays}`);
+    doc.moveDown();
+
+    doc.fontSize(12).text('Earnings', { underline: true });
+    doc.fontSize(10);
+    doc.text(`Basic Salary: INR ${payslip.entry.basicAmount}`);
+    doc.text(`HRA: INR ${payslip.entry.hraAmount}`);
+    doc.text(`Allowances: INR ${payslip.entry.allowanceAmount}`);
+    doc.text(`Overtime: INR ${payslip.entry.overtimeAmount}`);
+    doc.text(`Gross Earnings: INR ${payslip.entry.grossEarnings}`);
+    doc.moveDown();
+
+    doc.fontSize(12).text('Deductions', { underline: true });
+    doc.fontSize(10);
+    doc.text(`Provident Fund (PF): INR ${payslip.entry.pfDeduction}`);
+    doc.text(`ESI: INR ${payslip.entry.esiDeduction}`);
+    doc.text(`Professional Tax (PT): INR ${payslip.entry.ptDeduction}`);
+    doc.text(`Unpaid Leave Deduction: INR ${payslip.entry.unpaidLeaveDeduction}`);
+    doc.text(`Deficit Deduction: INR ${payslip.entry.deficitDeduction}`);
+    doc.text(`Total Deductions: INR ${payslip.entry.totalDeductions}`);
+    doc.moveDown();
+
+    doc.fontSize(14).fillColor('#065f46').text(`NET PAYABLE: INR ${payslip.netPayable}`, { align: 'right' });
+    doc.end();
+
+    const buffer = await done;
+    return { filename: `${payslip.payslipNumber}.pdf`, buffer };
+  }
+
+  async raiseDispute(user: AuthenticatedUser, entryId: string, reason: string) {
+    if (!user.employeeId) throw new BadRequestException('Employee profile required');
+    const entry = await this.prisma.payrollEntry.findUnique({ where: { id: entryId } });
+    if (!entry || entry.employeeId !== user.employeeId) {
+      throw new ForbiddenException('You can only dispute your own payroll entry');
+    }
+    return this.prisma.payrollDispute.create({
+      data: { entryId, employeeId: user.employeeId, reason },
+    });
+  }
+}
