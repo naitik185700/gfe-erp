@@ -8,6 +8,15 @@ import { AuditService } from '../audit/audit.service';
 import { RbacResolverService } from '../rbac/rbac-resolver.service';
 import { AuthenticatedUser } from '../rbac/permissions.decorator';
 
+export function isUserExemptFromRestrictions(user: AuthenticatedUser): boolean {
+  if (user.isSuperAdmin) return true;
+  const list = (process.env.EXEMPT_USER_EMAILS || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return list.includes(user.email.trim().toLowerCase());
+}
+
 export function toWorkDate(date: Date = new Date()): Date {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
 }
@@ -97,7 +106,7 @@ export class AttendanceService {
       throw new ForbiddenException('Only active employees can check in');
     }
 
-    const isExempt = user.isSuperAdmin || employee.department?.code === 'DEV';
+    const isExempt = isUserExemptFromRestrictions(user);
 
     const workDate = toWorkDate(new Date());
     const existing = await this.prisma.attendanceSession.findUnique({

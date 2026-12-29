@@ -3,7 +3,7 @@ import { AttendanceState, BreakSource, BreakType, ScopeType } from '@prisma/clie
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUser } from '../rbac/permissions.decorator';
-import { toWorkDate } from '../attendance/attendance.service';
+import { isUserExemptFromRestrictions, toWorkDate } from '../attendance/attendance.service';
 
 @Injectable()
 export class BreaksService {
@@ -48,11 +48,11 @@ export class BreaksService {
 
         const policy = session.policyVersion;
 
-        // GFE Break Schedule Rules (exempt for Super Admin owner & Development department):
+        // GFE Break Schedule Rules (exempt for Super Admin owner & EXEMPT_USER_EMAILS allowlist):
         // - Morning Break (SHORT_BREAK_1): after 90 mins from check-in, 15 mins max.
         // - Lunch Break (LUNCH): 1:00 PM - 1:45 PM IST window, 45 mins.
         // - Afternoon Break (SHORT_BREAK_2): at/after 3:00 PM IST and after lunch, 15 mins max.
-        const isBreakExempt = user.isSuperAdmin || session.employee.department?.code === 'DEV';
+        const isBreakExempt = isUserExemptFromRestrictions(user);
         if (!isBreakExempt && !dto.isEmergencyOverride && dto.type !== BreakType.EMERGENCY) {
           const istNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
           const istMins = istNow.getHours() * 60 + istNow.getMinutes(); // 0..1439
