@@ -18,6 +18,7 @@ import { LeaveModule } from './leave/leave.module';
 import { PoliciesModule } from './policies/policies.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { RealtimeModule } from './realtime/realtime.module';
+import { NotificationsModule } from './notifications/notifications.module';
 
 @Module({
   imports: [
@@ -44,6 +45,7 @@ import { RealtimeModule } from './realtime/realtime.module';
     PoliciesModule,
     DashboardModule,
     RealtimeModule,
+    NotificationsModule,
   ],
   providers: [
     {

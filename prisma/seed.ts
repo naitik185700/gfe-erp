@@ -69,6 +69,7 @@ async function main() {
         'leave.read', 'leave.approve', 'leave.manage',
         'network.read', 'devices.manage',
         'activity.read', 'performance.read', 'performance.manage',
+        'payroll.read', 'payroll.manage', 'payslips.read_all',
         'policies.read', 'payslips.read_own',
       ].map((code) => ({ code, scope: ScopeType.GLOBAL })),
     },

@@ -87,11 +87,17 @@ export class AttendanceService {
 
     const employee = await this.prisma.employee.findUnique({
       where: { id: user.employeeId },
-      include: { office: { include: { networks: { where: { isActive: true } } } } },
+      include: {
+        department: { select: { code: true, name: true } },
+        office: { include: { networks: { where: { isActive: true } } } },
+        shiftSchedule: true,
+      },
     });
-    if (!employee || employee.status !== 'ACTIVE' && employee.status !== 'PROBATION') {
+    if (!employee || (employee.status !== 'ACTIVE' && employee.status !== 'PROBATION')) {
       throw new ForbiddenException('Only active employees can check in');
     }
+
+    const isExempt = user.isSuperAdmin || employee.department?.code === 'DEV';
 
     const workDate = toWorkDate(new Date());
     const existing = await this.prisma.attendanceSession.findUnique({
@@ -114,16 +120,16 @@ export class AttendanceService {
 
     const isOfficeIpAllowed = this.isIpAllowedForOffice(dto.clientIp, employee.office?.networks ?? []);
 
-    if (!approvedWfh && policyVersion.requireOfficeWifi && !isOfficeIpAllowed) {
+    if (!isExempt && !approvedWfh && policyVersion.requireOfficeWifi && !isOfficeIpAllowed) {
       throw new ForbiddenException(
         'Office Wi-Fi verification failed. Connect to the authorized office network or apply for date-specific WFH.',
       );
     }
 
-    // Image verification & reuse prevention
+    // Image verification & reuse prevention (exempt for Super Admin owner & Development department)
     let imageKey: string | null = null;
     let imageHash: string | null = null;
-    if (policyVersion.requireCheckInImage) {
+    if (!isExempt && policyVersion.requireCheckInImage) {
       if (!dto.imageBase64) {
         throw new BadRequestException('Fresh check-in photograph is required by policy');
       }
@@ -147,6 +153,41 @@ export class AttendanceService {
     const targetState = approvedWfh ? AttendanceState.WFH : AttendanceState.WORKING;
     const method = approvedWfh ? AttendanceMethod.WFH_APPROVED : AttendanceMethod.OFFICE_WIFI_IMAGE;
 
+    // Late arrival, 15-min relaxation time, 2-day cooldown & automatic Half Day (exempt for Super Admin & Development)
+    let lateArrivalMins = 0;
+    let usedRelaxation = false;
+    let isHalfDay = false;
+    if (!isExempt) {
+      const startTimeStr = employee.shiftSchedule?.officeStartTime || '09:30';
+      const [startH, startM] = startTimeStr.split(':').map((v) => parseInt(v, 10));
+      const istNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+      const istNowMins = istNow.getHours() * 60 + istNow.getMinutes();
+      const shiftStartMins = (Number.isFinite(startH) ? startH : 9) * 60 + (Number.isFinite(startM) ? startM : 30);
+      lateArrivalMins = Math.max(0, istNowMins - shiftStartMins);
+
+      if (lateArrivalMins >= 15) {
+        // 15 minutes or more late => automatically marked as Half Day
+        isHalfDay = true;
+      } else if (lateArrivalMins > 0) {
+        // Check 2-day relaxation cooldown (cannot use next day; eligible again after 2 days)
+        const cooldownStart = new Date(workDate.getTime() - 2 * 86_400_000);
+        const recentRelaxation = await this.prisma.attendanceSession.findFirst({
+          where: {
+            employeeId: employee.id,
+            usedRelaxation: true,
+            workDate: { gte: cooldownStart, lt: workDate },
+          },
+          orderBy: { workDate: 'desc' },
+        });
+        if (recentRelaxation) {
+          // Cooldown active => lateness cannot use relaxation, marked Half Day
+          isHalfDay = true;
+        } else {
+          usedRelaxation = true;
+        }
+      }
+    }
+
     const session = await this.prisma.$transaction(async (tx) => {
       const s = await tx.attendanceSession.upsert({
         where: { employeeId_workDate: { employeeId: employee.id, workDate } },
@@ -162,8 +203,11 @@ export class AttendanceService {
           checkInIp: dto.clientIp,
           checkInImageKey: imageKey,
           checkInImageHash: imageHash,
-          requiredProductiveMins: policyVersion.requiredProductiveMins,
-          scheduledPresenceMins: policyVersion.scheduledPresenceMins,
+          lateArrivalMins,
+          usedRelaxation,
+          isHalfDay,
+          requiredProductiveMins: user.isSuperAdmin ? 0 : policyVersion.requiredProductiveMins,
+          scheduledPresenceMins: user.isSuperAdmin ? 0 : policyVersion.scheduledPresenceMins,
         },
         update: {
           state: targetState,
@@ -172,6 +216,9 @@ export class AttendanceService {
           checkInIp: dto.clientIp,
           checkInImageKey: imageKey,
           checkInImageHash: imageHash,
+          lateArrivalMins,
+          usedRelaxation,
+          isHalfDay,
           wfhApplicationId: approvedWfh?.id ?? null,
         },
       });
@@ -424,6 +471,21 @@ export class AttendanceService {
     });
 
     return updated;
+  }
+
+  async getCheckInImage(user: AuthenticatedUser, sessionId: string): Promise<Buffer> {
+    const session = await this.prisma.attendanceSession.findUnique({
+      where: { id: sessionId },
+      include: { employee: { select: { id: true, departmentId: true, teamId: true } } },
+    });
+    if (!session) throw new NotFoundException('Attendance session not found');
+    if (!this.rbac.canAccessEmployee(user, 'attendance.read', session.employee)) {
+      throw new ForbiddenException('Not authorized to view this check-in photograph');
+    }
+    if (!session.checkInImageKey) {
+      throw new NotFoundException('No check-in photograph attached to this session');
+    }
+    return this.storage.getObject(session.checkInImageKey);
   }
 
   private isIpAllowedForOffice(clientIp: string, networks: Array<{ allowedPublicIps: string[] }>): boolean {

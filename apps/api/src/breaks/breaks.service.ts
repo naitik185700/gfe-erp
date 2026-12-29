@@ -27,7 +27,7 @@ export class BreaksService {
         const session = await tx.attendanceSession.findUnique({
           where: { employeeId_workDate: { employeeId: user.employeeId!, workDate } },
           include: {
-            employee: true,
+            employee: { include: { department: { select: { code: true } } } },
             policyVersion: true,
             breaks: { orderBy: { startedAt: 'asc' } },
           },
@@ -48,38 +48,59 @@ export class BreaksService {
 
         const policy = session.policyVersion;
 
-        // First-break eligibility rule (default: 90 minutes after check-in)
-        if (!dto.isEmergencyOverride && dto.type !== BreakType.EMERGENCY) {
+        // GFE Break Schedule Rules (exempt for Super Admin owner & Development department):
+        // - Morning Break (SHORT_BREAK_1): after 90 mins from check-in, 15 mins max.
+        // - Lunch Break (LUNCH): 1:00 PM - 1:45 PM IST window, 45 mins.
+        // - Afternoon Break (SHORT_BREAK_2): at/after 3:00 PM IST and after lunch, 15 mins max.
+        const isBreakExempt = user.isSuperAdmin || session.employee.department?.code === 'DEV';
+        if (!isBreakExempt && !dto.isEmergencyOverride && dto.type !== BreakType.EMERGENCY) {
+          const istNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+          const istMins = istNow.getHours() * 60 + istNow.getMinutes(); // 0..1439
           const minsSinceCheckIn = Math.floor((now.getTime() - session.checkInAt.getTime()) / 60_000);
-          if (minsSinceCheckIn < policy.firstBreakEligibilityMins) {
-            throw new BadRequestException(
-              `Breaks are not permitted during the first ${policy.firstBreakEligibilityMins} minutes after check-in (${minsSinceCheckIn}m elapsed).`,
-            );
-          }
 
-          // Minimum gap between short breaks (default: 60 minutes)
-          const completedShortBreaks = session.breaks.filter(
-            (b) => b.type === BreakType.SHORT_BREAK_1 || b.type === BreakType.SHORT_BREAK_2,
-          );
-          if (dto.type === BreakType.SHORT_BREAK_1 || dto.type === BreakType.SHORT_BREAK_2) {
-            if (completedShortBreaks.length >= policy.shortBreakCount) {
-              throw new BadRequestException(`Short break quota (${policy.shortBreakCount}) exhausted for today.`);
+          if (dto.type === BreakType.SHORT_BREAK_1) {
+            const alreadyTaken = session.breaks.some((b) => b.type === BreakType.SHORT_BREAK_1);
+            if (alreadyTaken) {
+              throw new BadRequestException('Morning break (15 mins) has already been taken today.');
             }
-            const lastShort = completedShortBreaks[completedShortBreaks.length - 1];
-            if (lastShort?.endedAt) {
-              const gapMins = Math.floor((now.getTime() - lastShort.endedAt.getTime()) / 60_000);
-              if (gapMins < policy.minGapBetweenBreaksMins) {
-                throw new BadRequestException(
-                  `Must wait at least ${policy.minGapBetweenBreaksMins} minutes between short breaks (${gapMins}m elapsed).`,
-                );
-              }
+            if (minsSinceCheckIn < policy.firstBreakEligibilityMins) {
+              throw new BadRequestException(
+                `Morning break is allowed only after ${policy.firstBreakEligibilityMins} minutes from check-in (${minsSinceCheckIn}m elapsed).`,
+              );
+            }
+            if (istMins >= 13 * 60) {
+              throw new BadRequestException('Morning break window closes at 1:00 PM IST when lunch begins.');
             }
           }
 
           if (dto.type === BreakType.LUNCH) {
             const lunchTaken = session.breaks.some((b) => b.type === BreakType.LUNCH);
             if (lunchTaken) {
-              throw new BadRequestException('Lunch break has already been taken today');
+              throw new BadRequestException('Lunch break has already been taken today.');
+            }
+            const lunchStartMins = 13 * 60; // 1:00 PM IST
+            const lunchEndMins = 13 * 60 + 45; // 1:45 PM IST
+            if (istMins < lunchStartMins || istMins >= lunchEndMins) {
+              throw new BadRequestException(
+                'Lunch break (45 mins) is only allowed between 1:00 PM and 1:45 PM IST.',
+              );
+            }
+          }
+
+          if (dto.type === BreakType.SHORT_BREAK_2) {
+            const alreadyTaken = session.breaks.some((b) => b.type === BreakType.SHORT_BREAK_2);
+            if (alreadyTaken) {
+              throw new BadRequestException('Afternoon break (15 mins) has already been taken today.');
+            }
+            const lunchTaken = session.breaks.some((b) => b.type === BreakType.LUNCH);
+            if (!lunchTaken) {
+              throw new BadRequestException('Afternoon break is only allowed after taking the lunch break.');
+            }
+            const afternoonStartMins = 15 * 60; // 3:00 PM IST
+            if (istMins < afternoonStartMins) {
+              throw new BadRequestException(
+                'Afternoon break (15 mins) is only allowed at or after 3:00 PM IST.',
+              );
             }
           }
 

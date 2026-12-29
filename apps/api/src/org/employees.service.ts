@@ -802,6 +802,143 @@ export class EmployeesService {
     }
   }
 
+  async createLoginAccount(
+    user: AuthenticatedUser,
+    id: string,
+    initialPassword: string,
+  ) {
+    if (!initialPassword || initialPassword.length < 8) {
+      throw new BadRequestException('Initial password must be at least 8 characters');
+    }
+
+    const emp = await this.prisma.employee.findUnique({ where: { id } });
+    if (!emp || emp.deletedAt) throw new NotFoundException('Employee not found');
+    if (!this.rbac.canAccessEmployee(user, 'employees.edit', emp)) {
+      throw new ForbiddenException('Not authorized to manage login account for this employee');
+    }
+    if (emp.userId) {
+      throw new ConflictException('This employee already has a login account');
+    }
+
+    const email = emp.officialEmail.trim().toLowerCase();
+    const existingUser = await this.prisma.user.findUnique({ where: { email } });
+    if (existingUser) {
+      throw new ConflictException(`A login account already exists for ${email}`);
+    }
+
+    const passwordHash = await bcrypt.hash(initialPassword, 12);
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const loginUser = await tx.user.create({
+        data: { email, passwordHash, isActive: true },
+      });
+
+      const empRole = await tx.role.findUnique({ where: { code: 'EMPLOYEE' } });
+      if (empRole) {
+        await tx.userRole.create({
+          data: {
+            userId: loginUser.id,
+            roleId: empRole.id,
+            scopeType: ScopeType.SELF,
+            assignedById: user.id,
+          },
+        });
+      }
+
+      const updatedEmp = await tx.employee.update({
+        where: { id },
+        data: { userId: loginUser.id },
+        select: { id: true, employeeCode: true, fullName: true, officialEmail: true, userId: true },
+      });
+
+      await this.audit.log(
+        {
+          actorId: user.id,
+          actorEmail: user.email,
+          action: 'EMPLOYEE_LOGIN_CREATED',
+          module: 'employees',
+          entityType: 'Employee',
+          entityId: id,
+          afterData: { userId: loginUser.id, email },
+        },
+        tx,
+      );
+
+      return updatedEmp;
+    });
+
+    return {
+      ...updated,
+      loginCreated: true,
+    };
+  }
+
+  async deleteEmployee(user: AuthenticatedUser, id: string) {
+    const emp = await this.prisma.employee.findUnique({ where: { id } });
+    if (!emp || emp.deletedAt) throw new NotFoundException('Employee not found');
+    if (emp.userId && emp.userId === user.id) {
+      throw new ForbiddenException('You cannot delete your own active employee account');
+    }
+    if (!this.rbac.canAccessEmployee(user, 'employees.delete', emp)) {
+      throw new ForbiddenException('Not authorized to delete this employee');
+    }
+
+    const [attendanceCount, payrollCount] = await Promise.all([
+      this.prisma.attendanceSession.count({ where: { employeeId: id } }),
+      this.prisma.payrollEntry.count({ where: { employeeId: id } }),
+    ]);
+
+    const hasHistory = attendanceCount > 0 || payrollCount > 0;
+
+    await this.prisma.$transaction(async (tx) => {
+      // Soft-delete preserves historical payroll, attendance & audit integrity
+      await tx.employee.update({
+        where: { id },
+        data: {
+          deletedAt: new Date(),
+          exitDate: emp.exitDate ?? new Date(),
+        },
+      });
+
+      if (emp.userId) {
+        await tx.user.update({
+          where: { id: emp.userId },
+          data: { isActive: false, deletedAt: new Date() },
+        });
+        await tx.userSession.updateMany({
+          where: { userId: emp.userId, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+      }
+
+      await this.audit.log(
+        {
+          actorId: user.id,
+          actorEmail: user.email,
+          action: 'EMPLOYEE_DELETED',
+          module: 'employees',
+          entityType: 'Employee',
+          entityId: id,
+          beforeData: {
+            employeeCode: emp.employeeCode,
+            fullName: emp.fullName,
+            officialEmail: emp.officialEmail,
+            hasHistory,
+          },
+        },
+        tx,
+      );
+    });
+
+    return {
+      deleted: true,
+      id,
+      employeeCode: emp.employeeCode,
+      softDeleted: true,
+      preservedHistory: hasHistory,
+    };
+  }
+
   private sanitizeEmployee<
     T extends {
       bankDetailsEncrypted?: string | null;

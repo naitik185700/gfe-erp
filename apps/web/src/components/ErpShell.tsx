@@ -7,6 +7,7 @@ import { io } from 'socket.io-client';
 import {
   Activity,
   BarChart3,
+  Bell,
   Building2,
   Clock,
   Coffee,
@@ -69,6 +70,35 @@ export function ErpShell({
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [notifications, setNotifications] = useState<
+    Array<{ id: string; title: string; message: string; isRead: boolean; createdAt: string; link?: string | null }>
+  >([]);
+
+  const loadNotifications = () => {
+    apiFetch<{ items: typeof notifications; unreadCount: number }>('/notifications')
+      .then((res) => {
+        setNotifications(res.items);
+        setUnreadCount(res.unreadCount);
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadNotifications();
+    const timer = setInterval(loadNotifications, 30000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const markAllRead = async () => {
+    try {
+      await apiFetch('/notifications/read-all', { method: 'POST' });
+      loadNotifications();
+    } catch {
+      // ignore
+    }
+  };
 
   useEffect(() => {
     const stored = getStoredUser();
@@ -187,6 +217,45 @@ export function ErpShell({
           </div>
 
           <div className="flex items-center gap-4">
+            <div className="relative">
+              <button
+                onClick={() => setNotifOpen((v) => !v)}
+                className="relative rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50"
+                title="Notifications"
+              >
+                <Bell className="h-4 w-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-80 rounded-xl border border-slate-200 bg-white shadow-xl z-50 overflow-hidden">
+                  <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5">
+                    <span className="text-xs font-bold text-gfe-navy">Notifications</span>
+                    {unreadCount > 0 && (
+                      <button onClick={() => void markAllRead()} className="text-[11px] font-semibold text-blue-600 hover:underline">
+                        Mark all read
+                      </button>
+                    )}
+                  </div>
+                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                    {notifications.length === 0 && (
+                      <div className="px-4 py-6 text-center text-xs text-slate-400">No notifications yet.</div>
+                    )}
+                    {notifications.map((n) => (
+                      <div key={n.id} className={`px-4 py-3 text-xs ${n.isRead ? 'bg-white' : 'bg-blue-50/50'}`}>
+                        <div className="font-semibold text-slate-800">{n.title}</div>
+                        <div className="text-slate-600 mt-0.5">{n.message}</div>
+                        <div className="text-[10px] text-slate-400 mt-1">{new Date(n.createdAt).toLocaleString()}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <span
               className={`hidden sm:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
                 wsConnected

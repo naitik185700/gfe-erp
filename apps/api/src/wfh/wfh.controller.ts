@@ -19,6 +19,12 @@ class DecideWfhDto {
   @IsOptional() @IsString() comment?: string;
 }
 
+class BulkWfhDto {
+  @IsString() wfhDate: string;
+  @IsOptional() @IsEnum(WfhDurationType) durationType?: WfhDurationType;
+  @IsString() reason: string;
+}
+
 @ApiTags('Work From Home')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -36,6 +42,12 @@ export class WfhController {
   @RequirePermissions('wfh.read')
   findAll(@CurrentUser() user: AuthenticatedUser, @Query('status') status?: ApprovalStatus) {
     return this.service.findAll(user, status);
+  }
+
+  @Post('bulk-allow')
+  @RequirePermissions('wfh.approve')
+  allowBulk(@CurrentUser() user: AuthenticatedUser, @Body() dto: BulkWfhDto) {
+    return this.service.allowBulkWfh(user, dto);
   }
 
   @Post(':id/decide')

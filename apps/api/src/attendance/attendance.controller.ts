@@ -1,8 +1,8 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { AttendanceState } from '@prisma/client';
 import { IsEnum, IsOptional, IsString } from 'class-validator';
-import { Request } from 'express';
+import { Request, Response } from 'express';
 import { AttendanceService } from './attendance.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PermissionsGuard } from '../rbac/permissions.guard';
@@ -51,6 +51,22 @@ export class AttendanceController {
     @Query('departmentId') departmentId?: string,
   ) {
     return this.service.findSessions(user, { date, employeeId, departmentId });
+  }
+
+  @Get('sessions/:id/image')
+  @RequirePermissions('attendance.read')
+  async getCheckInImage(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    const buffer = await this.service.getCheckInImage(user, id);
+    res.set({
+      'Content-Type': 'image/jpeg',
+      'Cache-Control': 'private, max-age=300',
+      'Content-Length': buffer.length,
+    });
+    res.end(buffer);
   }
 
   @Patch('sessions/:id/correct')

@@ -45,6 +45,7 @@ interface EmployeeDevice {
 
 interface Employee {
   id: string;
+  userId?: string | null;
   employeeCode: string;
   fullName: string;
   officialEmail: string;
@@ -189,6 +190,8 @@ export default function EmployeesPage() {
     macAddress: '',
     platform: 'Windows',
   });
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginCreating, setLoginCreating] = useState(false);
 
   const currentUser = getStoredUser();
   const canManageDevices = hasPermission(currentUser, 'devices.manage');
@@ -418,6 +421,45 @@ export default function EmployeesPage() {
     try {
       await apiFetch(`/employees/${selectedEmp.id}/devices/${deviceId}`, { method: 'DELETE' });
       await openProfile(selectedEmp.id);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const handleCreateLogin = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!selectedEmp || loginPassword.length < 8) return;
+    setError('');
+    setMsg('');
+    setLoginCreating(true);
+    try {
+      await apiFetch(`/employees/${selectedEmp.id}/create-login`, {
+        method: 'POST',
+        body: JSON.stringify({ initialPassword: loginPassword }),
+      });
+      setLoginPassword('');
+      setMsg(`Login account created for ${selectedEmp.officialEmail}.`);
+      await openProfile(selectedEmp.id);
+      await loadEmployees();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoginCreating(false);
+    }
+  };
+
+  const handleDeleteEmployee = async (emp: Employee) => {
+    const confirmed = window.confirm(
+      `Delete ${emp.fullName} (${emp.employeeCode})? They will be removed from active directories and their portal login will be revoked.`,
+    );
+    if (!confirmed) return;
+    setError('');
+    setMsg('');
+    try {
+      await apiFetch(`/employees/${emp.id}`, { method: 'DELETE' });
+      setMsg(`Deleted ${emp.fullName} (${emp.employeeCode}).`);
+      if (selectedEmp?.id === emp.id) setSelectedEmp(null);
+      await loadEmployees();
     } catch (err) {
       setError((err as Error).message);
     }
@@ -755,6 +797,14 @@ export default function EmployeesPage() {
                         Offboard
                       </button>
                     )}
+                    {emp.canDelete && emp.userId !== currentUser?.id && (
+                      <button
+                        onClick={() => void handleDeleteEmployee(emp)}
+                        className="text-xs font-semibold text-red-700 hover:underline"
+                      >
+                        Delete
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -792,6 +842,42 @@ export default function EmployeesPage() {
                   <div><span className="text-slate-500">Joined:</span> <strong>{selectedEmp.joiningDate?.slice(0, 10)}</strong></div>
                   {selectedEmp.monthlySalary !== undefined && selectedEmp.monthlySalary !== null && (
                     <div><span className="text-slate-500">Monthly Salary:</span> <strong>₹{selectedEmp.monthlySalary.toLocaleString()}</strong></div>
+                  )}
+                </div>
+
+                {/* Login Account */}
+                <div className="rounded-lg border border-slate-200 p-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <h4 className="font-bold text-gfe-navy">Portal Login Account</h4>
+                    {selectedEmp.userId ? (
+                      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                        LOGIN ENABLED
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
+                        NO LOGIN
+                      </span>
+                    )}
+                  </div>
+                  {selectedEmp.userId ? (
+                    <p className="text-xs text-slate-600">
+                      This employee can sign in at <span className="font-mono">/login</span> using <strong>{selectedEmp.officialEmail}</strong>.
+                    </p>
+                  ) : (
+                    <form onSubmit={handleCreateLogin} className="flex flex-wrap items-center gap-2 mt-2">
+                      <input
+                        type="password"
+                        minLength={8}
+                        required
+                        className="gfe-input text-xs flex-1 min-w-[180px]"
+                        placeholder="Set initial password (min 8 chars)"
+                        value={loginPassword}
+                        onChange={(e) => setLoginPassword(e.target.value)}
+                      />
+                      <button type="submit" disabled={loginCreating} className="gfe-btn-primary text-xs">
+                        {loginCreating ? 'Creating...' : 'Create Login Account'}
+                      </button>
+                    </form>
                   )}
                 </div>
 

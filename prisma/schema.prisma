@@ -727,6 +727,8 @@ model AttendanceSession {
   overtimeMins          Int              @default(0)
   lateArrivalMins       Int              @default(0)
   earlyDepartureMins    Int              @default(0)
+  usedRelaxation        Boolean          @default(false)
+  isHalfDay             Boolean          @default(false)
   pendingDisconnectAt   DateTime?
   isCorrected           Boolean          @default(false)
   correctionReason      String?

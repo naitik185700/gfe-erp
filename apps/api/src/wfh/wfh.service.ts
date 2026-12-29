@@ -9,6 +9,7 @@ import { ApprovalStatus, WfhDurationType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RbacResolverService } from '../rbac/rbac-resolver.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { AuthenticatedUser } from '../rbac/permissions.decorator';
 import { toWorkDate } from '../attendance/attendance.service';
 
@@ -18,6 +19,7 @@ export class WfhService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly rbac: RbacResolverService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async apply(
@@ -77,7 +79,75 @@ export class WfhService {
       return created;
     });
 
+    await this.notifications.notifyAdminsAndHr({
+      title: 'New WFH Application',
+      message: `${user.email} applied for WFH on ${wfhDate.toISOString().slice(0, 10)}.`,
+      type: 'APPROVAL',
+      link: '/wfh',
+    });
+
     return app;
+  }
+
+  /**
+   * Grant occasional / Saturday WFH to all active employees at once (HR or Super Admin).
+   */
+  async allowBulkWfh(
+    user: AuthenticatedUser,
+    dto: { wfhDate: string; reason: string; durationType?: WfhDurationType },
+  ) {
+    const wfhDate = toWorkDate(new Date(dto.wfhDate));
+    const dateLabel = wfhDate.toISOString().slice(0, 10);
+    const activeEmployees = await this.prisma.employee.findMany({
+      where: {
+        deletedAt: null,
+        status: { in: ['ACTIVE', 'PROBATION'] },
+      },
+      select: { id: true, userId: true },
+    });
+
+    let grantedCount = 0;
+    for (const emp of activeEmployees) {
+      await this.prisma.wFHApplication.upsert({
+        where: { employeeId_wfhDate: { employeeId: emp.id, wfhDate } },
+        update: {
+          status: ApprovalStatus.APPROVED,
+          durationType: dto.durationType ?? WfhDurationType.FULL_DAY,
+          reason: dto.reason,
+        },
+        create: {
+          employeeId: emp.id,
+          wfhDate,
+          durationType: dto.durationType ?? WfhDurationType.FULL_DAY,
+          reason: dto.reason,
+          status: ApprovalStatus.APPROVED,
+          currentStep: 1,
+        },
+      });
+      grantedCount++;
+
+      if (emp.userId) {
+        await this.notifications.create({
+          userId: emp.userId,
+          title: 'Company WFH Approved',
+          message: `Occasional WFH has been allowed for all employees on ${dateLabel}. Reason: ${dto.reason}`,
+          type: 'INFO',
+          link: '/wfh',
+        });
+      }
+    }
+
+    await this.audit.log({
+      actorId: user.id,
+      actorEmail: user.email,
+      action: 'BULK_WFH_ALLOWED',
+      module: 'wfh',
+      entityType: 'WFHApplication',
+      afterData: { wfhDate: dateLabel, grantedCount, reason: dto.reason },
+      reason: dto.reason,
+    });
+
+    return { wfhDate: dateLabel, grantedCount, status: 'APPROVED' };
   }
 
   async findAll(user: AuthenticatedUser, status?: ApprovalStatus) {
@@ -169,6 +239,16 @@ export class WfhService {
 
       return res;
     });
+
+    if (app.employee.userId) {
+      await this.notifications.create({
+        userId: app.employee.userId,
+        title: `WFH Request ${updated.status}`,
+        message: `Your WFH request for ${app.wfhDate.toISOString().slice(0, 10)} was ${updated.status.toLowerCase()}${comment ? `: ${comment}` : '.'}`,
+        type: updated.status === ApprovalStatus.APPROVED ? 'INFO' : 'WARNING',
+        link: '/wfh',
+      });
+    }
 
     return updated;
   }

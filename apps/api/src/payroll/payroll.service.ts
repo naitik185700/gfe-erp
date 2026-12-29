@@ -481,6 +481,133 @@ export class PayrollService {
     return { filename: `${payslip.payslipNumber}.pdf`, buffer };
   }
 
+  async adjustEntry(
+    user: AuthenticatedUser,
+    entryId: string,
+    dto: {
+      basicAmount?: number;
+      hraAmount?: number;
+      allowanceAmount?: number;
+      bonusAmount?: number;
+      overtimeAmount?: number;
+      otherDeductions?: number;
+      deficitDeduction?: number;
+      unpaidLeaveDeduction?: number;
+      reason: string;
+    },
+  ) {
+    if (!dto.reason || !dto.reason.trim()) {
+      throw new BadRequestException('A description/reason is required to adjust a payroll entry or payslip');
+    }
+
+    const entry = await this.prisma.payrollEntry.findUnique({
+      where: { id: entryId },
+      include: { employee: true, payslip: true },
+    });
+    if (!entry) throw new NotFoundException('Payroll entry not found');
+
+    const basic = new Decimal(dto.basicAmount ?? entry.basicAmount.toString());
+    const hra = new Decimal(dto.hraAmount ?? entry.hraAmount.toString());
+    const allowance = new Decimal(dto.allowanceAmount ?? entry.allowanceAmount.toString());
+    const bonus = new Decimal(dto.bonusAmount ?? entry.bonusAmount.toString());
+    const overtime = new Decimal(dto.overtimeAmount ?? entry.overtimeAmount.toString());
+    const pf = new Decimal(entry.pfDeduction.toString());
+    const esi = new Decimal(entry.esiDeduction.toString());
+    const pt = new Decimal(entry.ptDeduction.toString());
+    const unpaidDed = new Decimal(dto.unpaidLeaveDeduction ?? entry.unpaidLeaveDeduction.toString());
+    const deficitDed = new Decimal(dto.deficitDeduction ?? entry.deficitDeduction.toString());
+    const otherDed = new Decimal(dto.otherDeductions ?? entry.otherDeductions.toString());
+
+    const grossEarnings = basic.plus(hra).plus(allowance).plus(bonus).plus(overtime).toDecimalPlaces(2);
+    const totalDeductions = pf.plus(esi).plus(pt).plus(unpaidDed).plus(deficitDed).plus(otherDed).toDecimalPlaces(2);
+    const netPayable = Decimal.max(0, grossEarnings.minus(totalDeductions)).toDecimalPlaces(2);
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const nextEntry = await tx.payrollEntry.update({
+        where: { id: entryId },
+        data: {
+          basicAmount: basic.toString(),
+          hraAmount: hra.toString(),
+          allowanceAmount: allowance.toString(),
+          bonusAmount: bonus.toString(),
+          overtimeAmount: overtime.toString(),
+          grossEarnings: grossEarnings.toString(),
+          unpaidLeaveDeduction: unpaidDed.toString(),
+          deficitDeduction: deficitDed.toString(),
+          otherDeductions: otherDed.toString(),
+          totalDeductions: totalDeductions.toString(),
+          netPayable: netPayable.toString(),
+          breakdown: {
+            ...(typeof entry.breakdown === 'object' && entry.breakdown ? (entry.breakdown as Record<string, unknown>) : {}),
+            adjustedBy: user.email,
+            adjustmentReason: dto.reason.trim(),
+            adjustedAt: new Date().toISOString(),
+          },
+        },
+      });
+
+      if (entry.payslip) {
+        await tx.payslip.update({
+          where: { id: entry.payslip.id },
+          data: { netPayable: netPayable.toString() },
+        });
+      }
+
+      // Recalculate run totals
+      const allEntries = await tx.payrollEntry.findMany({ where: { payrollRunId: entry.payrollRunId } });
+      const runGross = allEntries.reduce((s, e) => s.plus(e.grossEarnings.toString()), new Decimal(0));
+      const runDed = allEntries.reduce((s, e) => s.plus(e.totalDeductions.toString()), new Decimal(0));
+      const runNet = allEntries.reduce((s, e) => s.plus(e.netPayable.toString()), new Decimal(0));
+      await tx.payrollRun.update({
+        where: { id: entry.payrollRunId },
+        data: {
+          totalGross: runGross.toDecimalPlaces(2).toString(),
+          totalDeductions: runDed.toDecimalPlaces(2).toString(),
+          totalNet: runNet.toDecimalPlaces(2).toString(),
+        },
+      });
+
+      await this.audit.log(
+        {
+          actorId: user.id,
+          actorEmail: user.email,
+          action: 'PAYROLL_ENTRY_ADJUSTED',
+          module: 'payroll',
+          entityType: 'PayrollEntry',
+          entityId: entryId,
+          beforeData: {
+            grossEarnings: entry.grossEarnings.toString(),
+            totalDeductions: entry.totalDeductions.toString(),
+            netPayable: entry.netPayable.toString(),
+          },
+          afterData: {
+            grossEarnings: grossEarnings.toString(),
+            totalDeductions: totalDeductions.toString(),
+            netPayable: netPayable.toString(),
+          },
+          reason: dto.reason.trim(),
+        },
+        tx,
+      );
+
+      if (entry.employee.userId) {
+        await tx.notification.create({
+          data: {
+            userId: entry.employee.userId,
+            title: 'Payslip Updated',
+            message: `Your payslip for ${entry.periodYear}-${String(entry.periodMonth).padStart(2, '0')} was updated: ${dto.reason.trim()}`,
+            type: 'INFO',
+            link: '/payslips',
+          },
+        });
+      }
+
+      return nextEntry;
+    });
+
+    return updated;
+  }
+
   async raiseDispute(user: AuthenticatedUser, entryId: string, reason: string) {
     if (!user.employeeId) throw new BadRequestException('Employee profile required');
     const entry = await this.prisma.payrollEntry.findUnique({ where: { id: entryId } });

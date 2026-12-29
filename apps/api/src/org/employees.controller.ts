@@ -68,6 +68,10 @@ class AuthorizeDeviceDto {
   @IsBoolean() isAuthorized: boolean;
 }
 
+class CreateLoginDto {
+  @IsString() @MinLength(8) initialPassword: string;
+}
+
 @ApiTags('Employees')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -119,6 +123,16 @@ export class EmployeesController {
     return this.service.transfer(user, id, dto);
   }
 
+  @Post(':id/create-login')
+  @RequirePermissions('employees.edit')
+  createLoginAccount(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: CreateLoginDto,
+  ) {
+    return this.service.createLoginAccount(user, id, dto.initialPassword);
+  }
+
   @Post(':id/offboard')
   @RequirePermissions('employees.delete')
   offboard(
@@ -127,6 +141,12 @@ export class EmployeesController {
     @Body() dto: OffboardEmployeeDto,
   ) {
     return this.service.offboard(user, id, dto.status, dto.reason, dto.exitDate);
+  }
+
+  @Delete(':id')
+  @RequirePermissions('employees.delete')
+  remove(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.service.deleteEmployee(user, id);
   }
 
   @Post(':id/devices')

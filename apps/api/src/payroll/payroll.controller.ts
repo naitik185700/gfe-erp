@@ -38,6 +38,18 @@ class UpdatePaymentStatusDto {
   @IsEnum(['UNPAID', 'PROCESSING', 'PAID']) paymentStatus: 'UNPAID' | 'PROCESSING' | 'PAID';
 }
 
+class AdjustEntryDto {
+  @IsOptional() @IsNumber() basicAmount?: number;
+  @IsOptional() @IsNumber() hraAmount?: number;
+  @IsOptional() @IsNumber() allowanceAmount?: number;
+  @IsOptional() @IsNumber() bonusAmount?: number;
+  @IsOptional() @IsNumber() overtimeAmount?: number;
+  @IsOptional() @IsNumber() otherDeductions?: number;
+  @IsOptional() @IsNumber() deficitDeduction?: number;
+  @IsOptional() @IsNumber() unpaidLeaveDeduction?: number;
+  @IsString() reason: string;
+}
+
 @ApiTags('Payroll & Payslips')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -89,6 +101,16 @@ export class PayrollController {
       'Content-Length': buffer.length,
     });
     res.end(buffer);
+  }
+
+  @Patch('entries/:id/adjust')
+  @RequirePermissions('payroll.manage')
+  adjustEntry(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: AdjustEntryDto,
+  ) {
+    return this.service.adjustEntry(user, id, dto);
   }
 
   @Post('entries/:id/dispute')
