@@ -1,15 +1,14 @@
 'use client';
 
 import { FormEvent, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { Lock, Mail, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, Lock, Mail, ShieldCheck } from 'lucide-react';
 import { BRAND } from '@gfe/shared';
 import { apiFetch, CurrentUser, setTokens } from '@/lib/api';
 
 export default function LoginPage() {
-  const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -18,17 +17,18 @@ export default function LoginPage() {
     setError('');
     setLoading(true);
     try {
+      const cleanEmail = email.trim().toLowerCase();
       const data = await apiFetch<{
         accessToken: string;
         refreshToken: string;
         user: CurrentUser;
       }>('/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email: cleanEmail, password: password.trim() }),
       });
       setTokens(data.accessToken, data.refreshToken);
       localStorage.setItem('gfe_user', JSON.stringify(data.user));
-      router.replace('/dashboard');
+      window.location.href = '/dashboard';
     } catch (err) {
       setError((err as Error).message || 'Unable to sign in');
     } finally {
@@ -64,6 +64,11 @@ export default function LoginPage() {
               <Mail className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
               <input
                 type="email"
+                inputMode="email"
+                autoComplete="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -80,13 +85,25 @@ export default function LoginPage() {
             <div className="relative">
               <Lock className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
               <input
-                type="password"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="current-password"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••••••"
-                className="gfe-input pl-9"
+                className="gfe-input pl-9 pr-10"
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
             </div>
           </div>
 
