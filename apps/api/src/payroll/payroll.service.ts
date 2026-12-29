@@ -487,8 +487,102 @@ export class PayrollService {
     if (!entry || entry.employeeId !== user.employeeId) {
       throw new ForbiddenException('You can only dispute your own payroll entry');
     }
-    return this.prisma.payrollDispute.create({
-      data: { entryId, employeeId: user.employeeId, reason },
+    const dispute = await this.prisma.payrollDispute.create({
+      data: { entryId, employeeId: user.employeeId, reason: reason.trim() },
     });
+    await this.audit.log({
+      actorId: user.id,
+      actorEmail: user.email,
+      action: 'PAYROLL_DISPUTE_RAISED',
+      module: 'payroll',
+      entityType: 'PayrollDispute',
+      entityId: dispute.id,
+      afterData: { entryId, reason: reason.trim() },
+    });
+    return dispute;
+  }
+
+  listDisputes() {
+    return this.prisma.payrollDispute.findMany({
+      orderBy: { createdAt: 'desc' },
+      include: {
+        employee: { select: { id: true, employeeCode: true, fullName: true } },
+        entry: { select: { id: true, periodYear: true, periodMonth: true, netPayable: true, status: true } },
+      },
+    });
+  }
+
+  async resolveDispute(
+    user: AuthenticatedUser,
+    disputeId: string,
+    status: 'UNDER_REVIEW' | 'RESOLVED' | 'REJECTED',
+    resolution: string,
+  ) {
+    const dispute = await this.prisma.payrollDispute.findUnique({ where: { id: disputeId } });
+    if (!dispute) throw new NotFoundException('Payroll dispute not found');
+    if (dispute.status === 'RESOLVED' || dispute.status === 'REJECTED') {
+      throw new BadRequestException(`Dispute is already finalized (${dispute.status})`);
+    }
+
+    const updated = await this.prisma.payrollDispute.update({
+      where: { id: disputeId },
+      data: {
+        status,
+        resolution: resolution.trim(),
+        resolvedById: status === 'RESOLVED' || status === 'REJECTED' ? user.id : null,
+        resolvedAt: status === 'RESOLVED' || status === 'REJECTED' ? new Date() : null,
+      },
+    });
+
+    await this.audit.log({
+      actorId: user.id,
+      actorEmail: user.email,
+      action: 'PAYROLL_DISPUTE_UPDATED',
+      module: 'payroll',
+      entityType: 'PayrollDispute',
+      entityId: disputeId,
+      beforeData: { status: dispute.status },
+      afterData: { status, resolution: resolution.trim() },
+      reason: resolution.trim(),
+    });
+    return updated;
+  }
+
+  async updatePayslipPaymentStatus(
+    user: AuthenticatedUser,
+    payslipId: string,
+    nextStatus: 'UNPAID' | 'PROCESSING' | 'PAID',
+  ) {
+    const ALLOWED_TRANSITIONS: Record<string, string[]> = {
+      UNPAID: ['PROCESSING', 'PAID'],
+      PROCESSING: ['PAID', 'UNPAID'],
+      PAID: [],
+    };
+    const payslip = await this.prisma.payslip.findUnique({ where: { id: payslipId } });
+    if (!payslip) throw new NotFoundException('Payslip not found');
+
+    const allowed = ALLOWED_TRANSITIONS[payslip.paymentStatus] ?? [];
+    if (!allowed.includes(nextStatus)) {
+      throw new BadRequestException(
+        `Invalid payment status transition: ${payslip.paymentStatus} → ${nextStatus}`,
+      );
+    }
+
+    const updated = await this.prisma.payslip.update({
+      where: { id: payslipId },
+      data: { paymentStatus: nextStatus },
+    });
+
+    await this.audit.log({
+      actorId: user.id,
+      actorEmail: user.email,
+      action: 'PAYSLIP_PAYMENT_STATUS_UPDATED',
+      module: 'payroll',
+      entityType: 'Payslip',
+      entityId: payslipId,
+      beforeData: { paymentStatus: payslip.paymentStatus },
+      afterData: { paymentStatus: nextStatus },
+    });
+    return updated;
   }
 }

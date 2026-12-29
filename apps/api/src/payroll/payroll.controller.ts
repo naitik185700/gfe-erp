@@ -1,6 +1,6 @@
-import { Body, Controller, Get, Param, Post, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsBoolean, IsInt, IsNumber, IsOptional, IsString } from 'class-validator';
+import { IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, IsString } from 'class-validator';
 import { Response } from 'express';
 import { PayrollService } from './payroll.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -27,6 +27,15 @@ class RunPayrollDto {
 
 class DisputeDto {
   @IsString() reason: string;
+}
+
+class ResolveDisputeDto {
+  @IsEnum(['UNDER_REVIEW', 'RESOLVED', 'REJECTED']) status: 'UNDER_REVIEW' | 'RESOLVED' | 'REJECTED';
+  @IsString() resolution: string;
+}
+
+class UpdatePaymentStatusDto {
+  @IsEnum(['UNPAID', 'PROCESSING', 'PAID']) paymentStatus: 'UNPAID' | 'PROCESSING' | 'PAID';
 }
 
 @ApiTags('Payroll & Payslips')
@@ -90,5 +99,31 @@ export class PayrollController {
     @Body() dto: DisputeDto,
   ) {
     return this.service.raiseDispute(user, id, dto.reason);
+  }
+
+  @Get('disputes')
+  @RequirePermissions('payroll.read')
+  listDisputes() {
+    return this.service.listDisputes();
+  }
+
+  @Patch('disputes/:id/resolve')
+  @RequirePermissions('payroll.approve')
+  resolveDispute(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: ResolveDisputeDto,
+  ) {
+    return this.service.resolveDispute(user, id, dto.status, dto.resolution);
+  }
+
+  @Patch('payslips/:id/payment-status')
+  @RequirePermissions('payroll.approve')
+  updatePaymentStatus(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdatePaymentStatusDto,
+  ) {
+    return this.service.updatePayslipPaymentStatus(user, id, dto.paymentStatus);
   }
 }

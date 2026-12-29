@@ -1,4 +1,10 @@
-import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RbacResolverService } from '../rbac/rbac-resolver.service';
@@ -20,7 +26,14 @@ export class DepartmentsService {
         headEmployee: { select: { id: true, fullName: true, employeeCode: true } },
         hrEmployee: { select: { id: true, fullName: true, employeeCode: true } },
         shiftSchedule: { select: { id: true, name: true, officeStartTime: true, officeEndTime: true } },
-        _count: { select: { employees: true, teams: true } },
+        attendancePolicy: { select: { id: true, name: true } },
+        teams: { where: { deletedAt: null }, select: { id: true, code: true, name: true, isActive: true } },
+        _count: {
+          select: {
+            employees: { where: { deletedAt: null } },
+            teams: { where: { deletedAt: null } },
+          },
+        },
       },
     });
     return all.filter((d) => this.rbac.canAccessDepartment(user, 'departments.read', d.id));
@@ -35,8 +48,16 @@ export class DepartmentsService {
       include: {
         headEmployee: { select: { id: true, fullName: true, employeeCode: true } },
         hrEmployee: { select: { id: true, fullName: true, employeeCode: true } },
-        teams: { where: { deletedAt: null }, include: { _count: { select: { employees: true } } } },
-        _count: { select: { employees: true } },
+        shiftSchedule: { select: { id: true, name: true, officeStartTime: true, officeEndTime: true } },
+        attendancePolicy: { select: { id: true, name: true } },
+        teams: {
+          where: { deletedAt: null },
+          include: {
+            leaderEmployee: { select: { id: true, fullName: true, employeeCode: true } },
+            _count: { select: { employees: { where: { deletedAt: null } } } },
+          },
+        },
+        _count: { select: { employees: { where: { deletedAt: null } } } },
       },
     });
     if (!dept || dept.deletedAt) throw new NotFoundException('Department not found');
@@ -65,11 +86,17 @@ export class DepartmentsService {
       data: {
         code,
         name: dto.name.trim(),
-        description: dto.description,
+        description: dto.description?.trim() || null,
         headEmployeeId: dto.headEmployeeId || null,
         hrEmployeeId: dto.hrEmployeeId || null,
         shiftScheduleId: dto.shiftScheduleId || null,
         attendancePolicyId: dto.attendancePolicyId || null,
+      },
+      include: {
+        headEmployee: { select: { id: true, fullName: true, employeeCode: true } },
+        hrEmployee: { select: { id: true, fullName: true, employeeCode: true } },
+        shiftSchedule: { select: { id: true, name: true, officeStartTime: true, officeEndTime: true } },
+        attendancePolicy: { select: { id: true, name: true } },
       },
     });
 
@@ -108,6 +135,12 @@ export class DepartmentsService {
     const updated = await this.prisma.department.update({
       where: { id },
       data: dto,
+      include: {
+        headEmployee: { select: { id: true, fullName: true, employeeCode: true } },
+        hrEmployee: { select: { id: true, fullName: true, employeeCode: true } },
+        shiftSchedule: { select: { id: true, name: true, officeStartTime: true, officeEndTime: true } },
+        attendancePolicy: { select: { id: true, name: true } },
+      },
     });
 
     await this.audit.log({
@@ -125,8 +158,29 @@ export class DepartmentsService {
   }
 
   async deactivate(user: AuthenticatedUser, id: string) {
-    const existing = await this.prisma.department.findUnique({ where: { id } });
+    const existing = await this.prisma.department.findUnique({
+      where: { id },
+      include: {
+        _count: {
+          select: {
+            employees: { where: { deletedAt: null, status: { in: ['ACTIVE', 'PROBATION', 'NOTICE_PERIOD'] } } },
+            teams: { where: { deletedAt: null, isActive: true } },
+          },
+        },
+      },
+    });
     if (!existing || existing.deletedAt) throw new NotFoundException('Department not found');
+
+    if (existing._count.employees > 0) {
+      throw new BadRequestException(
+        `Cannot deactivate department while ${existing._count.employees} active employee(s) remain assigned. Transfer or offboard them first.`,
+      );
+    }
+    if (existing._count.teams > 0) {
+      throw new BadRequestException(
+        `Cannot deactivate department while ${existing._count.teams} active team(s) exist. Deactivate them first.`,
+      );
+    }
 
     const updated = await this.prisma.department.update({
       where: { id },

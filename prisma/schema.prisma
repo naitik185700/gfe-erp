@@ -368,6 +368,7 @@ model Employee {
   teamId              String?
   officeId            String?
   shiftScheduleId     String?
+  monthlySalary       Decimal?       // in cents for precision
   emergencyContact    Json?
   address             Json?
   // Sensitive fields encrypted at application layer

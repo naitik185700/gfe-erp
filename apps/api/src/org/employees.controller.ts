@@ -1,7 +1,7 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { EmployeeStatus, EmploymentType } from '@prisma/client';
-import { IsBoolean, IsEmail, IsEnum, IsObject, IsOptional, IsString } from 'class-validator';
+import { IsBoolean, IsEmail, IsEnum, IsNumber, IsObject, IsOptional, IsString, Min, MinLength } from 'class-validator';
 import { EmployeesService } from './employees.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PermissionsGuard } from '../rbac/permissions.guard';
@@ -22,7 +22,25 @@ class CreateEmployeeDto {
   @IsOptional() @IsObject() bankDetails?: Record<string, unknown>;
   @IsOptional() @IsObject() taxInfo?: Record<string, unknown>;
   @IsOptional() @IsBoolean() createLoginAccount?: boolean;
-  @IsOptional() @IsString() initialPassword?: string;
+  @IsOptional() @IsString() @MinLength(8) initialPassword?: string;
+  @IsOptional() @IsNumber() @Min(0) monthlySalary?: number;
+}
+
+class UpdateEmployeeDto {
+  @IsOptional() @IsString() fullName?: string;
+  @IsOptional() @IsString() mobileNumber?: string | null;
+  @IsOptional() @IsString() designation?: string | null;
+  @IsOptional() @IsEnum(EmploymentType) employmentType?: EmploymentType;
+  @IsOptional() @IsEnum(EmployeeStatus) status?: EmployeeStatus;
+  @IsOptional() @IsString() joiningDate?: string;
+  @IsOptional() @IsString() departmentId?: string | null;
+  @IsOptional() @IsString() teamId?: string | null;
+  @IsOptional() @IsString() officeId?: string | null;
+  @IsOptional() @IsString() shiftScheduleId?: string | null;
+  @IsOptional() @IsString() reportingManagerId?: string | null;
+  @IsOptional() @IsNumber() @Min(0) monthlySalary?: number | null;
+  @IsOptional() @IsObject() bankDetails?: Record<string, unknown>;
+  @IsOptional() @IsObject() taxInfo?: Record<string, unknown>;
 }
 
 class TransferEmployeeDto {
@@ -36,6 +54,18 @@ class TransferEmployeeDto {
 class OffboardEmployeeDto {
   @IsEnum(EmployeeStatus) status: EmployeeStatus;
   @IsOptional() @IsString() reason?: string;
+  @IsOptional() @IsString() exitDate?: string;
+}
+
+class RegisterDeviceDto {
+  @IsString() deviceName: string;
+  @IsString() deviceFingerprint: string;
+  @IsOptional() @IsString() macAddress?: string;
+  @IsOptional() @IsString() platform?: string;
+}
+
+class AuthorizeDeviceDto {
+  @IsBoolean() isAuthorized: boolean;
 }
 
 @ApiTags('Employees')
@@ -52,8 +82,9 @@ export class EmployeesController {
     @Query('departmentId') departmentId?: string,
     @Query('teamId') teamId?: string,
     @Query('status') status?: EmployeeStatus,
+    @Query('search') search?: string,
   ) {
-    return this.service.findAll(user, { departmentId, teamId, status });
+    return this.service.findAll(user, { departmentId, teamId, status, search });
   }
 
   @Get(':id')
@@ -66,6 +97,16 @@ export class EmployeesController {
   @RequirePermissions('employees.create')
   create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateEmployeeDto) {
     return this.service.create(user, dto);
+  }
+
+  @Patch(':id')
+  @RequirePermissions('employees.edit')
+  update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateEmployeeDto,
+  ) {
+    return this.service.update(user, id, dto);
   }
 
   @Post(':id/transfer')
@@ -85,6 +126,37 @@ export class EmployeesController {
     @Param('id') id: string,
     @Body() dto: OffboardEmployeeDto,
   ) {
-    return this.service.offboard(user, id, dto.status, dto.reason);
+    return this.service.offboard(user, id, dto.status, dto.reason, dto.exitDate);
+  }
+
+  @Post(':id/devices')
+  @RequirePermissions('employees.read')
+  registerDevice(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: RegisterDeviceDto,
+  ) {
+    return this.service.registerDevice(user, id, dto);
+  }
+
+  @Patch(':id/devices/:deviceId/authorize')
+  @RequirePermissions('devices.manage')
+  authorizeDevice(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Param('deviceId') deviceId: string,
+    @Body() dto: AuthorizeDeviceDto,
+  ) {
+    return this.service.authorizeDevice(user, id, deviceId, dto.isAuthorized);
+  }
+
+  @Delete(':id/devices/:deviceId')
+  @RequirePermissions('devices.manage')
+  revokeDevice(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Param('deviceId') deviceId: string,
+  ) {
+    return this.service.revokeDevice(user, id, deviceId);
   }
 }

@@ -34,6 +34,29 @@ export class RbacService {
     });
   }
 
+  listUsers() {
+    return this.prisma.user.findMany({
+      where: { deletedAt: null },
+      orderBy: { email: 'asc' },
+      select: {
+        id: true,
+        email: true,
+        isActive: true,
+        employee: { select: { id: true, employeeCode: true, fullName: true, departmentId: true, teamId: true } },
+        userRoles: {
+          include: {
+            role: { select: { id: true, code: true, name: true } },
+            department: { select: { id: true, name: true } },
+            team: { select: { id: true, name: true } },
+          },
+        },
+        permissionOverrides: {
+          include: { permission: { select: { code: true, module: true } } },
+        },
+      },
+    });
+  }
+
   async createRole(
     actor: AuthenticatedUser,
     dto: {

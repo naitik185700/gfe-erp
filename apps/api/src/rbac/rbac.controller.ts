@@ -102,6 +102,12 @@ export class RbacController {
     return this.rbacService.listRoles();
   }
 
+  @Get('users')
+  @RequirePermissions('roles.read')
+  listUsers() {
+    return this.rbacService.listUsers();
+  }
+
   @Post('roles')
   @RequirePermissions('roles.create')
   createRole(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateRoleDto) {

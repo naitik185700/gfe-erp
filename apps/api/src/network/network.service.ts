@@ -116,16 +116,19 @@ export class NetworkService {
       return { accepted: true, duplicate: true, eventId: existing.id };
     }
 
-    // Verify HMAC signature (secretHash is stored; agent signs with raw secret in production)
+    // Verify HMAC signature (MANDATORY — never allow missing signature bypass)
+    if (!params.signature) {
+      throw new UnauthorizedException('Missing event HMAC signature');
+    }
     const canonical = `${params.agentKey}:${params.timestamp}:${params.idempotencyKey}:${params.eventType}`;
     const expectedSig = this.crypto.hmacSha256(agent.secretHash, canonical);
-    if (params.signature && !this.crypto.timingSafeEqualHex(params.signature, expectedSig)) {
+    if (!this.crypto.timingSafeEqualHex(params.signature, expectedSig)) {
       throw new UnauthorizedException('Invalid event HMAC signature');
     }
 
     const device = params.macAddress
       ? await this.prisma.employeeDevice.findFirst({
-          where: { macAddress: params.macAddress.toLowerCase(), isAuthorized: true, revokedAt: null },
+          where: { macAddress: { equals: params.macAddress.trim(), mode: 'insensitive' }, isAuthorized: true, revokedAt: null },
         })
       : null;
 
