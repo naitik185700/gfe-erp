@@ -211,11 +211,20 @@ export default function AttendancePage() {
     setError('');
     setMsg('');
     try {
-      await apiFetch(`/breaks/${action}`, {
-        method: 'POST',
-        body: action === 'start' ? JSON.stringify({ type }) : undefined,
-      });
-      setMsg(action === 'start' ? 'Break started.' : 'Break ended.');
+      const res = await apiFetch<{ excessMins?: number; salaryDeductionTriggered?: boolean; durationMins?: number }>(
+        `/breaks/${action}`,
+        {
+          method: 'POST',
+          body: action === 'start' ? JSON.stringify({ type }) : undefined,
+        },
+      );
+      if (action === 'end' && res?.salaryDeductionTriggered) {
+        setError(
+          `Break ended (${res.durationMins ?? 0}m). Exceeded allowed limit by ${res.excessMins}m — added to attendance deficit for salary deduction.`,
+        );
+      } else {
+        setMsg(action === 'start' ? 'Break started. Wi-Fi disconnect is permitted during your break.' : 'Break ended.');
+      }
       load();
     } catch (err) {
       setError((err as Error).message);
@@ -247,6 +256,9 @@ export default function AttendancePage() {
         </button>
         <button onClick={() => void handleBreak('start', 'SHORT_BREAK_2')} className="gfe-btn-secondary">
           <Coffee className="h-4 w-4" /> Afternoon Break (3 PM+)
+        </button>
+        <button onClick={() => void handleBreak('start', 'MISCELLANEOUS')} className="gfe-btn-secondary border-amber-300 text-amber-800 hover:bg-amber-50">
+          <Coffee className="h-4 w-4" /> Washroom / Misc (7m)
         </button>
         <button onClick={() => void handleBreak('end')} className="gfe-btn-secondary">
           <LogIn className="h-4 w-4" /> End Break

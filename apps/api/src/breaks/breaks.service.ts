@@ -52,8 +52,15 @@ export class BreaksService {
         // - Morning Break (SHORT_BREAK_1): after 90 mins from check-in, 15 mins max.
         // - Lunch Break (LUNCH): 1:00 PM - 1:45 PM IST window, 45 mins.
         // - Afternoon Break (SHORT_BREAK_2): at/after 3:00 PM IST and after lunch, 15 mins max.
+        // - Miscellaneous / Washroom Break (MISCELLANEOUS): UNLIMITED count, 7 mins + 1 min grace (8m max).
+        //   Wi-Fi disconnect is permitted during ANY active break.
         const isBreakExempt = isUserExemptFromRestrictions(user);
-        if (!isBreakExempt && !dto.isEmergencyOverride && dto.type !== BreakType.EMERGENCY) {
+        if (
+          !isBreakExempt &&
+          dto.type !== BreakType.MISCELLANEOUS &&
+          !dto.isEmergencyOverride &&
+          dto.type !== BreakType.EMERGENCY
+        ) {
           const istNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
           const istMins = istNow.getHours() * 60 + istNow.getMinutes(); // 0..1439
           const minsSinceCheckIn = Math.floor((now.getTime() - session.checkInAt.getTime()) / 60_000);
@@ -185,6 +192,23 @@ export class BreaksService {
     const now = new Date();
     const durationMins = Math.max(0, Math.round((now.getTime() - active.startedAt.getTime()) / 60_000));
     const returnState = active.session.wfhApplicationId ? AttendanceState.WFH : AttendanceState.WORKING;
+    const isBreakExempt = isUserExemptFromRestrictions(user);
+
+    // Miscellaneous / Washroom break: 7 mins allowed + 1 min grace (8 mins total).
+    // After minute 8, excess minutes count toward attendance deficit & salary deduction.
+    const maxAllowedWithGrace =
+      active.type === BreakType.MISCELLANEOUS
+        ? 8
+        : active.type === BreakType.LUNCH
+          ? 45
+          : active.type === BreakType.SHORT_BREAK_1 || active.type === BreakType.SHORT_BREAK_2
+            ? 15
+            : Number.POSITIVE_INFINITY;
+
+    const excessMins =
+      !isBreakExempt && Number.isFinite(maxAllowedWithGrace)
+        ? Math.max(0, durationMins - maxAllowedWithGrace)
+        : 0;
 
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.attendanceBreak.update({
@@ -194,7 +218,10 @@ export class BreaksService {
 
       await tx.attendanceSession.update({
         where: { id: active.sessionId },
-        data: { state: returnState },
+        data: {
+          state: returnState,
+          ...(excessMins > 0 ? { deficitMins: { increment: excessMins } } : {}),
+        },
       });
 
       await tx.attendanceEvent.create({
@@ -202,14 +229,40 @@ export class BreaksService {
           sessionId: active.sessionId,
           fromState: active.session.state,
           toState: returnState,
-          eventType: active.type === BreakType.LUNCH ? 'LUNCH_ENDED' : 'BREAK_ENDED',
+          eventType:
+            active.type === BreakType.LUNCH
+              ? 'LUNCH_ENDED'
+              : active.type === BreakType.MISCELLANEOUS
+                ? 'MISC_BREAK_ENDED'
+                : 'BREAK_ENDED',
           source: 'WEB',
           actorId: user.id,
-          metadata: { durationMins },
+          metadata: {
+            durationMins,
+            excessMins,
+            graceIncluded: active.type === BreakType.MISCELLANEOUS ? 1 : 0,
+            salaryDeductionTriggered: excessMins > 0,
+          },
         },
       });
 
-      return updated;
+      if (excessMins > 0) {
+        await this.audit.log(
+          {
+            actorId: user.id,
+            actorEmail: user.email,
+            action: 'BREAK_EXCESS_DEDUCTION_FLAGGED',
+            module: 'breaks',
+            entityType: 'AttendanceBreak',
+            entityId: active.id,
+            afterData: { type: active.type, durationMins, excessMins },
+            reason: `${active.type} exceeded allowed limit (${maxAllowedWithGrace}m incl. grace) by ${excessMins}m.`,
+          },
+          tx,
+        );
+      }
+
+      return { ...updated, excessMins, salaryDeductionTriggered: excessMins > 0 };
     });
   }
 

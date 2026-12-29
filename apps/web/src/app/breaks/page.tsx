@@ -28,7 +28,7 @@ export default function BreaksPage() {
     <ErpShell title="Break Management" subtitle="Live concurrency slots enforced via PostgreSQL serializable transactions">
       <div className="gfe-card p-5 mb-6">
         <h2 className="text-sm font-bold text-gfe-navy mb-2">GFE Daily Break Schedule (IST)</h2>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs text-slate-700">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs text-slate-700">
           <div className="rounded-lg bg-slate-50 p-3">
             <div className="font-semibold text-gfe-navy">Morning Break — 15 mins</div>
             <div className="text-slate-500 mt-0.5">Allowed after 90 mins from check-in (before 1:00 PM IST).</div>
@@ -40,6 +40,10 @@ export default function BreaksPage() {
           <div className="rounded-lg bg-slate-50 p-3">
             <div className="font-semibold text-gfe-navy">Afternoon Break — 15 mins</div>
             <div className="text-slate-500 mt-0.5">Allowed at or after 3:00 PM IST (after lunch break).</div>
+          </div>
+          <div className="rounded-lg bg-amber-50 border border-amber-200 p-3">
+            <div className="font-semibold text-amber-900">Washroom / Misc — 7m + 1m grace</div>
+            <div className="text-amber-800 mt-0.5">Unlimited count. Wi-Fi disconnect allowed during all breaks. Deduction starts after 8 mins.</div>
           </div>
         </div>
       </div>

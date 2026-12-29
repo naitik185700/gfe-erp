@@ -240,6 +240,14 @@ export class PayrollService {
           .filter((l) => !l.leaveType.isPaid)
           .reduce((s, l) => s + Number(l.totalDays), 0);
 
+        const exemptEmails = (process.env.EXEMPT_USER_EMAILS || '')
+          .split(',')
+          .map((e) => e.trim().toLowerCase())
+          .filter(Boolean);
+        const isExemptEmployee =
+          emp.officialEmail.toLowerCase() === (process.env.SEED_SUPER_ADMIN_EMAIL || '').toLowerCase() ||
+          exemptEmails.includes(emp.officialEmail.toLowerCase());
+
         const calc = computeEmployeePayroll({
           monthlyGross: salary.monthlyGross.toString(),
           basicSalary: salary.basicSalary.toString(),
@@ -250,12 +258,12 @@ export class PayrollService {
           unpaidLeaveDays,
           totalDeficitMins,
           approvedOvertimeMins,
-          requiredDailyMins: activePolicy?.requiredProductiveMins ?? 435,
+          requiredDailyMins: activePolicy?.requiredProductiveMins ?? 375,
           overtimeMultiplier: activePolicy?.overtimeMultiplier.toString() ?? '1.50',
           pfApplicable: salary.pfApplicable,
           esiApplicable: salary.esiApplicable,
           ptApplicable: salary.ptApplicable,
-          deductDeficit: false, // Transparent opt-in only; never deduct arbitrarily
+          deductDeficit: !isExemptEmployee && totalDeficitMins > 0,
         });
 
         await tx.payrollEntry.create({
