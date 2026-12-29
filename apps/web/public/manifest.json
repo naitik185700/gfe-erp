@@ -1,0 +1,24 @@
+{
+  "name": "Guardian Financial Experts ERP",
+  "short_name": "GFE ERP",
+  "description": "Enterprise ERP, HRMS, Smart Attendance, WFH, Breaks & Payroll for Guardian Financial Experts",
+  "start_url": "/login",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#0B1F3A",
+  "background_color": "#0B1F3A",
+  "icons": [
+    {
+      "src": "/gfe-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/gfe-logo.avif",
+      "sizes": "any",
+      "type": "image/avif"
+    }
+  ]
+}
