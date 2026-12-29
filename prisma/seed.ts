@@ -220,20 +220,25 @@ async function main() {
     });
   }
 
-  // 4. Seed Default Shift Schedule
+  // 4. Seed Default Shift Schedule (10:30 AM - 6:00 PM IST, Mon-Sat)
   const shift = await prisma.shiftSchedule.upsert({
-    where: { name: 'Standard Day Shift (8h Presence / 7h15m Productive)' },
-    update: {},
+    where: { name: 'Standard Day Shift (10:30 AM – 6:00 PM IST)' },
+    update: {
+      officeStartTime: '10:30',
+      officeEndTime: '18:00',
+      scheduledPresenceMins: 450,
+      requiredProductiveMins: 375,
+    },
     create: {
-      name: 'Standard Day Shift (8h Presence / 7h15m Productive)',
-      officeStartTime: '09:30',
-      officeEndTime: '17:30',
-      scheduledPresenceMins: DEFAULT_POLICY.scheduledPresenceMins,
-      requiredProductiveMins: DEFAULT_POLICY.requiredProductiveMins,
+      name: 'Standard Day Shift (10:30 AM – 6:00 PM IST)',
+      officeStartTime: '10:30',
+      officeEndTime: '18:00',
+      scheduledPresenceMins: 450,
+      requiredProductiveMins: 375,
       breaksPaid: DEFAULT_POLICY.breaksPaid,
       lateGraceMins: DEFAULT_POLICY.lateGraceMins,
       earlyExitGraceMins: DEFAULT_POLICY.earlyExitGraceMins,
-      halfDayThresholdMins: 240,
+      halfDayThresholdMins: 225,
       workingDays: [1, 2, 3, 4, 5, 6],
       isDefault: true,
     },

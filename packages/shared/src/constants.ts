@@ -21,14 +21,14 @@ export const DEFAULT_DEPARTMENTS = [
 ] as const;
 
 export const DEFAULT_POLICY = {
-  scheduledPresenceMins: 480,
-  requiredProductiveMins: 435,
+  scheduledPresenceMins: 450,
+  requiredProductiveMins: 375,
   breaksPaid: true,
   lateGraceMins: 15,
   earlyExitGraceMins: 10,
   shortBreakCount: 2,
   shortBreakDurationMins: 15,
-  lunchDurationMins: 15,
+  lunchDurationMins: 45,
   firstBreakEligibilityMins: 90,
   minGapBetweenBreaksMins: 60,
   maxSimultaneousBreaks: 2,

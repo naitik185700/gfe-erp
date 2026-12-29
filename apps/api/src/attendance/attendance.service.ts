@@ -167,11 +167,11 @@ export class AttendanceService {
     let usedRelaxation = false;
     let isHalfDay = false;
     if (!isExempt) {
-      const startTimeStr = employee.shiftSchedule?.officeStartTime || '09:30';
+      const startTimeStr = employee.shiftSchedule?.officeStartTime || '10:30';
       const [startH, startM] = startTimeStr.split(':').map((v) => parseInt(v, 10));
       const istNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
       const istNowMins = istNow.getHours() * 60 + istNow.getMinutes();
-      const shiftStartMins = (Number.isFinite(startH) ? startH : 9) * 60 + (Number.isFinite(startM) ? startM : 30);
+      const shiftStartMins = (Number.isFinite(startH) ? startH : 10) * 60 + (Number.isFinite(startM) ? startM : 30);
       lateArrivalMins = Math.max(0, istNowMins - shiftStartMins);
 
       if (lateArrivalMins >= 15) {
