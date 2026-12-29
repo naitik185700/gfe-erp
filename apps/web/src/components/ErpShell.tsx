@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { ADMIN_NAV_ITEMS, BRAND } from '@gfe/shared';
 import { CurrentUser, WS_URL, apiFetch, clearTokens, getStoredUser, hasPermission } from '@/lib/api';
+import { BreakOverrunWatcher } from '@/components/BreakOverrunWatcher';
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   overview: LayoutDashboard,
@@ -281,6 +282,7 @@ export function ErpShell({
           </div>
         </header>
 
+        <BreakOverrunWatcher user={user} />
         <main className="flex-1 p-4 lg:p-8">{children}</main>
       </div>
     </div>
