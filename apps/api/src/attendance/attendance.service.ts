@@ -141,31 +141,27 @@ export class AttendanceService {
       },
     });
 
-    // Primary: Office GPS Geofence (25m default). Fallback: Office Allowed IP if GPS is missing/outside.
+    // Pure GPS-only Office Geofencing (IP system completely removed).
     // Exempt for Super Admin & EXEMPT_USER_EMAILS allowlist.
     const targetOffice =
       employee.office ??
       (await this.prisma.office.findFirst({
         where: { isActive: true },
-        include: { networks: { where: { isActive: true } } },
       }));
 
-    const networks = targetOffice?.networks?.length
-      ? targetOffice.networks
-      : await this.prisma.officeNetwork.findMany({ where: { isActive: true } });
-
-    const geofenceConfigured = Boolean(
-      targetOffice?.latitude !== null &&
-        targetOffice?.latitude !== undefined &&
-        targetOffice?.longitude !== null &&
-        targetOffice?.longitude !== undefined,
-    );
-
     if (!isExempt && !approvedWfh) {
-      let passedGps = false;
-      let gpsReason = 'GPS location unavailable';
-
-      if (geofenceConfigured && dto.latitude !== undefined && dto.longitude !== undefined) {
+      const geofenceConfigured = Boolean(
+        targetOffice?.latitude !== null &&
+          targetOffice?.latitude !== undefined &&
+          targetOffice?.longitude !== null &&
+          targetOffice?.longitude !== undefined,
+      );
+      if (geofenceConfigured) {
+        if (dto.latitude === undefined || dto.longitude === undefined) {
+          throw new ForbiddenException(
+            'GPS Location is mandatory to check in. Please turn ON Location access in your device/browser and try again.',
+          );
+        }
         const dist = distanceMeters(
           dto.latitude,
           dto.longitude,
@@ -173,20 +169,9 @@ export class AttendanceService {
           targetOffice!.longitude!,
         );
         const radius = targetOffice!.geofenceRadiusMeters || 25;
-        if (dist <= radius) {
-          passedGps = true;
-        } else {
-          gpsReason = `${dist}m away (max ${radius}m)`;
-        }
-      }
-
-      if (!passedGps) {
-        // Automatic fallback to office Wi-Fi / static IP check
-        const isOfficeIpAllowed = this.isIpAllowedForOffice(dto.clientIp, networks);
-        if (!isOfficeIpAllowed) {
-          const cleanIp = dto.clientIp.replace(/^::ffff:/, '');
+        if (dist > radius) {
           throw new ForbiddenException(
-            `Outside office GPS (${gpsReason}) and not on authorized office IP (${cleanIp}). Check in from inside the office or apply for WFH.`,
+            `Outside office location (${dist}m away; max ${radius}m allowed). Please check in from inside the office or apply for WFH.`,
           );
         }
       }
@@ -552,6 +537,161 @@ export class AttendanceService {
       throw new NotFoundException('No check-in photograph attached to this session');
     }
     return this.storage.getObject(session.checkInImageKey);
+  }
+
+  /**
+   * Live GPS location heartbeat from employee browser/PWA.
+   * - If location is OFF or outside office radius while WORKING -> auto-starts AUTO_DISCONNECT break.
+   * - If location returns ON inside office radius while on AUTO_DISCONNECT -> closes break;
+   *   any duration exceeding 8 minutes adds excess minutes to deficitMins for salary deduction.
+   * - Exempt for Super Admin & EXEMPT_USER_EMAILS allowlist and approved WFH sessions.
+   */
+  async reportLocationStatus(
+    user: AuthenticatedUser,
+    dto: { locationEnabled: boolean; latitude?: number; longitude?: number },
+  ) {
+    if (!user.employeeId || isUserExemptFromRestrictions(user)) {
+      return { status: 'EXEMPT', autoBreakActive: false };
+    }
+
+    const workDate = toWorkDate(new Date());
+    const session = await this.prisma.attendanceSession.findUnique({
+      where: { employeeId_workDate: { employeeId: user.employeeId, workDate } },
+      include: {
+        employee: { include: { office: true } },
+        breaks: { where: { isActive: true }, take: 1 },
+      },
+    });
+
+    if (!session || !session.checkInAt || session.state === AttendanceState.CHECKED_OUT) {
+      return { status: 'NOT_WORKING', autoBreakActive: false };
+    }
+
+    // Approved WFH employees don't require office radius tracking
+    if (session.wfhApplicationId) {
+      return { status: 'WFH_EXEMPT', autoBreakActive: false };
+    }
+
+    const office =
+      session.employee.office ??
+      (await this.prisma.office.findFirst({ where: { isActive: true } }));
+
+    let isInsideOffice = dto.locationEnabled;
+    let distance: number | null = null;
+    if (
+      dto.locationEnabled &&
+      dto.latitude !== undefined &&
+      dto.longitude !== undefined &&
+      office?.latitude !== null &&
+      office?.latitude !== undefined &&
+      office?.longitude !== null &&
+      office?.longitude !== undefined
+    ) {
+      distance = distanceMeters(dto.latitude, dto.longitude, office.latitude, office.longitude);
+      const radius = office.geofenceRadiusMeters || 25;
+      isInsideOffice = distance <= radius;
+    }
+
+    const activeBreak = session.breaks[0];
+    const now = new Date();
+
+    // Case 1: GPS turned OFF (or left office radius) while actively WORKING -> start AUTO_DISCONNECT break
+    if (!isInsideOffice && session.state === AttendanceState.WORKING && !activeBreak) {
+      const reason = !dto.locationEnabled
+        ? 'GPS location turned off during shift'
+        : `Outside office GPS radius (${distance}m away)`;
+
+      await this.prisma.$transaction(async (tx) => {
+        await tx.attendanceBreak.create({
+          data: {
+            sessionId: session.id,
+            employeeId: user.employeeId!,
+            type: BreakType.AUTO_DISCONNECT,
+            source: 'NETWORK_DISCONNECT',
+            startedAt: now,
+            reason,
+            isActive: true,
+          },
+        });
+        await tx.attendanceSession.update({
+          where: { id: session.id },
+          data: { state: AttendanceState.ON_BREAK },
+        });
+        await tx.attendanceEvent.create({
+          data: {
+            sessionId: session.id,
+            fromState: AttendanceState.WORKING,
+            toState: AttendanceState.ON_BREAK,
+            eventType: 'GPS_OFF_AUTO_BREAK_STARTED',
+            source: 'SYSTEM',
+            actorId: user.id,
+            metadata: { reason, distance },
+          },
+        });
+      });
+
+      return { status: 'AUTO_BREAK_STARTED', autoBreakActive: true, reason, distance };
+    }
+
+    // Case 2: GPS turned back ON inside office while on AUTO_DISCONNECT break -> end break & apply >8m deduction
+    if (isInsideOffice && activeBreak && activeBreak.type === BreakType.AUTO_DISCONNECT) {
+      const durationMins = Math.max(0, Math.round((now.getTime() - activeBreak.startedAt.getTime()) / 60_000));
+      const excessMins = Math.max(0, durationMins - 8);
+
+      await this.prisma.$transaction(async (tx) => {
+        await tx.attendanceBreak.update({
+          where: { id: activeBreak.id },
+          data: { endedAt: now, durationMins, isActive: false },
+        });
+        await tx.attendanceSession.update({
+          where: { id: session.id },
+          data: {
+            state: AttendanceState.WORKING,
+            ...(excessMins > 0 ? { deficitMins: { increment: excessMins } } : {}),
+          },
+        });
+        await tx.attendanceEvent.create({
+          data: {
+            sessionId: session.id,
+            fromState: AttendanceState.ON_BREAK,
+            toState: AttendanceState.WORKING,
+            eventType: 'GPS_RESTORED_AUTO_BREAK_ENDED',
+            source: 'SYSTEM',
+            actorId: user.id,
+            metadata: { durationMins, excessMins, salaryDeductionTriggered: excessMins > 0 },
+          },
+        });
+        if (excessMins > 0) {
+          await this.audit.log(
+            {
+              actorId: user.id,
+              actorEmail: user.email,
+              action: 'GPS_BREAK_DEDUCTION_FLAGGED',
+              module: 'attendance',
+              entityType: 'AttendanceBreak',
+              entityId: activeBreak.id,
+              afterData: { durationMins, excessMins },
+              reason: `GPS off / outside office for ${durationMins}m (exceeded 8m limit by ${excessMins}m).`,
+            },
+            tx,
+          );
+        }
+      });
+
+      return {
+        status: 'AUTO_BREAK_ENDED',
+        autoBreakActive: false,
+        durationMins,
+        excessMins,
+        salaryDeductionTriggered: excessMins > 0,
+      };
+    }
+
+    return {
+      status: isInsideOffice ? 'LOCATION_OK' : 'STILL_OUTSIDE',
+      autoBreakActive: Boolean(activeBreak && activeBreak.type === BreakType.AUTO_DISCONNECT),
+      distance,
+    };
   }
 
   private isIpAllowedForOffice(clientIp: string, networks: Array<{ allowedPublicIps: string[] }>): boolean {

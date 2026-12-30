@@ -197,7 +197,7 @@ export class BreaksService {
     // Miscellaneous / Washroom break: 7 mins allowed + 1 min grace (8 mins total).
     // After minute 8, excess minutes count toward attendance deficit & salary deduction.
     const maxAllowedWithGrace =
-      active.type === BreakType.MISCELLANEOUS
+      active.type === BreakType.MISCELLANEOUS || active.type === BreakType.AUTO_DISCONNECT
         ? 8
         : active.type === BreakType.LUNCH
           ? 45

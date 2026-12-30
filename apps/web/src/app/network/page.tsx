@@ -1,16 +1,14 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { MapPin, Save, Wifi } from 'lucide-react';
+import { MapPin, Save } from 'lucide-react';
 import { ErpShell } from '@/components/ErpShell';
 import { apiFetch } from '@/lib/api';
 
-interface NetworkOffice {
+interface OfficeRow {
   id: string;
   name: string;
-  ispName?: string;
-  routerType: string;
-  allowedPublicIps: string[];
+  code: string;
   office: {
     id: string;
     name: string;
@@ -22,18 +20,8 @@ interface NetworkOffice {
   };
 }
 
-interface NetworkAgent {
-  id: string;
-  name: string;
-  agentKey: string;
-  status: string;
-  lastHeartbeatAt?: string;
-}
-
 export default function NetworkPage() {
-  const [networks, setNetworks] = useState<NetworkOffice[]>([]);
-  const [agents, setAgents] = useState<NetworkAgent[]>([]);
-  const [ipInputs, setIpInputs] = useState<Record<string, string>>({});
+  const [rows, setRows] = useState<OfficeRow[]>([]);
   const [geoInputs, setGeoInputs] = useState<
     Record<string, { lat: string; lng: string; radius: string; enabled: boolean }>
   >({});
@@ -42,50 +30,24 @@ export default function NetworkPage() {
   const [error, setError] = useState('');
 
   const load = () => {
-    apiFetch<NetworkOffice[]>('/network/offices')
-      .then((rows) => {
-        setNetworks(rows);
-        const nextIps: Record<string, string> = {};
+    apiFetch<OfficeRow[]>('/network/offices')
+      .then((data) => {
+        setRows(data);
         const nextGeo: Record<string, { lat: string; lng: string; radius: string; enabled: boolean }> = {};
-        rows.forEach((n) => {
-          nextIps[n.id] = n.allowedPublicIps.join(', ');
+        data.forEach((n) => {
           nextGeo[n.office.id] = {
             lat: n.office.latitude !== null && n.office.latitude !== undefined ? String(n.office.latitude) : '',
             lng: n.office.longitude !== null && n.office.longitude !== undefined ? String(n.office.longitude) : '',
             radius: String(n.office.geofenceRadiusMeters ?? 25),
-            enabled: Boolean(n.office.requireGeofence),
+            enabled: true,
           };
         });
-        setIpInputs(nextIps);
         setGeoInputs(nextGeo);
       })
       .catch((e) => setError((e as Error).message));
-    apiFetch<NetworkAgent[]>('/network/agents').then(setAgents).catch(() => {});
   };
 
   useEffect(load, []);
-
-  const saveIps = async (networkId: string) => {
-    setSavingId(networkId);
-    setMsg('');
-    setError('');
-    const allowedPublicIps = (ipInputs[networkId] || '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    try {
-      await apiFetch(`/network/offices/${networkId}/ips`, {
-        method: 'PATCH',
-        body: JSON.stringify({ allowedPublicIps }),
-      });
-      setMsg(`Saved allowed office IPs (${allowedPublicIps.length ? allowedPublicIps.join(', ') : 'none'}).`);
-      load();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSavingId(null);
-    }
-  };
 
   const saveGeofence = async (officeId: string) => {
     const g = geoInputs[officeId];
@@ -97,7 +59,7 @@ export default function NetworkPage() {
       setError('Enter valid Latitude and Longitude (or click "Use My Current Location").');
       return;
     }
-    setSavingId(`geo-${officeId}`);
+    setSavingId(officeId);
     setMsg('');
     setError('');
     try {
@@ -107,11 +69,11 @@ export default function NetworkPage() {
           latitude,
           longitude,
           geofenceRadiusMeters: Number.isFinite(geofenceRadiusMeters) ? geofenceRadiusMeters : 25,
-          requireGeofence: g.enabled,
+          requireGeofence: true,
         }),
       });
       setMsg(
-        `Saved Office GPS Geofence (${g.enabled ? 'ENABLED' : 'DISABLED'} · ${latitude}, ${longitude} · ${geofenceRadiusMeters}m radius).`,
+        `Saved Office GPS Geofence (${latitude}, ${longitude} · ${geofenceRadiusMeters}m radius). IP checking is completely removed.`,
       );
       load();
     } catch (e) {
@@ -132,7 +94,7 @@ export default function NetworkPage() {
         setGeoInputs((prev) => ({
           ...prev,
           [officeId]: {
-            ...(prev[officeId] || { radius: '50', enabled: true }),
+            ...(prev[officeId] || { radius: '25', enabled: true }),
             lat: pos.coords.latitude.toFixed(6),
             lng: pos.coords.longitude.toFixed(6),
           },
@@ -145,7 +107,7 @@ export default function NetworkPage() {
   };
 
   return (
-    <ErpShell title="Network & GPS Attendance" subtitle="Office GPS geofencing (no static IP needed) & Airtel Fibre IP allowlist">
+    <ErpShell title="Office GPS Location" subtitle="Pure GPS geofence attendance — IP restriction completely removed">
       {msg && (
         <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-800">
           {msg}
@@ -157,40 +119,25 @@ export default function NetworkPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+      <div className="max-w-2xl space-y-4">
         <div className="gfe-card p-6">
-          <div className="flex items-center gap-2 mb-3">
-            <MapPin className="h-4 w-4 text-emerald-600" />
-            <h2 className="text-sm font-bold text-gfe-navy">Office GPS Geofencing (Recommended — ₹0/mo)</h2>
+          <div className="flex items-center gap-2 mb-2">
+            <MapPin className="h-5 w-5 text-emerald-600" />
+            <h2 className="text-base font-bold text-gfe-navy">Mandatory Office GPS Geofence</h2>
           </div>
-          <p className="text-xs text-slate-500 mb-3">
-            When enabled, employees verify their physical presence inside your office GPS radius — works even if Airtel Fibre changes your dynamic IP!
+          <p className="text-xs text-slate-600 mb-4">
+            Every employee must keep GPS Location <strong>ON</strong> inside your office radius during their shift (exempt accounts excluded). If Location is turned OFF or leaves the radius, an automatic break starts immediately — and if it exceeds <strong>8 minutes</strong>, salary deduction begins automatically.
           </p>
-          {networks.map((n) => {
-            const g = geoInputs[n.office.id] || { lat: '', lng: '', radius: '50', enabled: false };
-            return (
-              <div key={`geo-${n.office.id}`} className="rounded-lg border border-slate-200 p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="font-semibold text-slate-900">{n.office.name}</div>
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={g.enabled}
-                      onChange={(e) =>
-                        setGeoInputs((prev) => ({
-                          ...prev,
-                          [n.office.id]: { ...g, enabled: e.target.checked },
-                        }))
-                      }
-                      className="rounded border-slate-300"
-                    />
-                    {g.enabled ? 'Enabled' : 'Disabled'}
-                  </label>
-                </div>
 
-                <div className="grid grid-cols-2 gap-2">
+          {rows.map((n) => {
+            const g = geoInputs[n.office.id] || { lat: '', lng: '', radius: '25', enabled: true };
+            return (
+              <div key={n.office.id} className="rounded-lg border border-slate-200 p-4 space-y-3">
+                <div className="font-semibold text-slate-900">{n.office.name}</div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">Latitude</label>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Latitude</label>
                     <input
                       className="gfe-input font-mono text-xs"
                       placeholder="e.g. 28.613939"
@@ -204,7 +151,7 @@ export default function NetworkPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">Longitude</label>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Longitude</label>
                     <input
                       className="gfe-input font-mono text-xs"
                       placeholder="e.g. 77.209021"
@@ -220,14 +167,14 @@ export default function NetworkPage() {
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
                     Allowed Radius (meters)
                   </label>
                   <input
                     type="number"
                     min={5}
                     max={5000}
-                    className="gfe-input text-xs w-36"
+                    className="gfe-input text-xs w-40"
                     value={g.radius}
                     onChange={(e) =>
                       setGeoInputs((prev) => ({
@@ -236,12 +183,9 @@ export default function NetworkPage() {
                       }))
                     }
                   />
-                  <p className="mt-1 text-[11px] text-slate-400">
-                    Tip: Indoor phone GPS typically drifts 10–25m; 30–50m avoids false rejections inside your office.
-                  </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => useCurrentLocation(n.office.id)}
@@ -251,75 +195,16 @@ export default function NetworkPage() {
                   </button>
                   <button
                     onClick={() => void saveGeofence(n.office.id)}
-                    disabled={savingId === `geo-${n.office.id}`}
+                    disabled={savingId === n.office.id}
                     className="gfe-btn-primary text-xs"
                   >
-                    <Save className="h-3.5 w-3.5" /> {savingId === `geo-${n.office.id}` ? 'Saving...' : 'Save Geofence'}
+                    <Save className="h-3.5 w-3.5" /> {savingId === n.office.id ? 'Saving...' : 'Save Office GPS'}
                   </button>
                 </div>
               </div>
             );
           })}
         </div>
-
-        <div className="gfe-card p-6">
-          <div className="flex items-center gap-2 mb-3">
-            <Wifi className="h-4 w-4 text-gfe-navy" />
-            <h2 className="text-sm font-bold text-gfe-navy">Authorized Office Networks (Optional IP Mode)</h2>
-          </div>
-          {networks.map((n) => (
-            <div key={n.id} className="rounded-lg border border-slate-200 p-4 mb-3 space-y-3">
-              <div>
-                <div className="font-semibold text-slate-900">{n.name}</div>
-                <div className="text-xs text-slate-500">
-                  Office: {n.office.name} · ISP: {n.ispName || 'N/A'} · Mode: {n.routerType}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Allowed Public IPs (comma-separated)
-                </label>
-                <input
-                  className="gfe-input font-mono text-xs"
-                  placeholder="e.g. 122.161.48.10, 127.0.0.1"
-                  value={ipInputs[n.id] ?? ''}
-                  onChange={(e) => setIpInputs({ ...ipInputs, [n.id]: e.target.value })}
-                />
-                <p className="mt-1 text-[11px] text-slate-400">
-                  Currently active: {n.allowedPublicIps.length ? n.allowedPublicIps.join(', ') : 'Not configured yet'}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={() => void saveIps(n.id)}
-                  disabled={savingId === n.id}
-                  className="gfe-btn-primary text-xs"
-                >
-                  <Save className="h-3.5 w-3.5" /> {savingId === n.id ? 'Saving...' : 'Save Allowed IPs'}
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="gfe-card p-6">
-        <h2 className="text-sm font-bold text-gfe-navy mb-3">Registered Network Agents</h2>
-        {agents.length === 0 ? (
-          <p className="text-xs text-slate-500">No network agents registered yet. Router admin credentials are never stored in the cloud.</p>
-        ) : (
-          agents.map((a) => (
-            <div key={a.id} className="flex items-center justify-between border-b border-slate-100 py-2.5">
-              <div>
-                <div className="text-sm font-medium">{a.name}</div>
-                <div className="text-xs font-mono text-slate-400">{a.agentKey}</div>
-              </div>
-              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold">{a.status}</span>
-            </div>
-          ))
-        )}
       </div>
     </ErpShell>
   );

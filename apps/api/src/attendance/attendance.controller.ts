@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { AttendanceState } from '@prisma/client';
-import { IsEnum, IsNumber, IsOptional, IsString } from 'class-validator';
+import { IsBoolean, IsEnum, IsNumber, IsOptional, IsString } from 'class-validator';
 import { Request, Response } from 'express';
 import { AttendanceService } from './attendance.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -12,6 +12,12 @@ class CheckInDto {
   @IsOptional() @IsString() deviceId?: string;
   @IsOptional() @IsString() imageBase64?: string;
   @IsOptional() @IsString() imageMimeType?: string;
+  @IsOptional() @IsNumber() latitude?: number;
+  @IsOptional() @IsNumber() longitude?: number;
+}
+
+class LocationStatusDto {
+  @IsBoolean() locationEnabled: boolean;
   @IsOptional() @IsNumber() latitude?: number;
   @IsOptional() @IsNumber() longitude?: number;
 }
@@ -35,6 +41,12 @@ export class AttendanceController {
   checkIn(@CurrentUser() user: AuthenticatedUser, @Body() dto: CheckInDto, @Req() req: Request) {
     const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || '0.0.0.0';
     return this.service.checkIn(user, { ...dto, clientIp });
+  }
+
+  @Post('location-status')
+  @RequirePermissions('attendance.checkin')
+  locationStatus(@CurrentUser() user: AuthenticatedUser, @Body() dto: LocationStatusDto) {
+    return this.service.reportLocationStatus(user, dto);
   }
 
   @Post('check-out')
