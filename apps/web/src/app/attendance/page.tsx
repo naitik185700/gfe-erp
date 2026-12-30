@@ -288,6 +288,12 @@ export default function AttendancePage() {
               </div>
             )}
 
+            {error && (
+              <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
+                {error}
+              </div>
+            )}
+
             <div className="relative overflow-hidden rounded-xl bg-slate-900 aspect-video flex items-center justify-center mb-4">
               {capturedImage ? (
                 <img src={capturedImage} alt="Captured check-in snapshot" className="h-full w-full object-cover" />

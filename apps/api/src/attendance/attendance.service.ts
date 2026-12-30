@@ -127,11 +127,14 @@ export class AttendanceService {
       },
     });
 
-    const isOfficeIpAllowed = this.isIpAllowedForOffice(dto.clientIp, employee.office?.networks ?? []);
+    const networks = employee.office?.networks?.length
+      ? employee.office.networks
+      : await this.prisma.officeNetwork.findMany({ where: { isActive: true } });
+    const isOfficeIpAllowed = this.isIpAllowedForOffice(dto.clientIp, networks);
 
     if (!isExempt && !approvedWfh && policyVersion.requireOfficeWifi && !isOfficeIpAllowed) {
       throw new ForbiddenException(
-        'Office Wi-Fi verification failed. Connect to the authorized office network or apply for date-specific WFH.',
+        `Office Wi-Fi verification failed (detected IP: ${dto.clientIp.replace(/^::ffff:/, '')}). Connect to the authorized office network or apply for date-specific WFH.`,
       );
     }
 
