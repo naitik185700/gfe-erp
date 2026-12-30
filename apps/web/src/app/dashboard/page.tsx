@@ -1,16 +1,19 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
   Building2,
   CalendarClock,
   CheckCircle2,
+  ChevronRight,
   Coffee,
   Home,
   Users,
   Wallet,
   WifiOff,
+  X,
   XCircle,
 } from 'lucide-react';
 import { ErpShell } from '@/components/ErpShell';
@@ -34,9 +37,46 @@ interface OverviewData {
   monthlySalaryLiability: string;
 }
 
+interface DetailPayload {
+  type: string;
+  title: string;
+  rows: Array<{
+    id: string;
+    code: string;
+    name: string;
+    department: string;
+    badge: string;
+    extra: string;
+  }>;
+}
+
+const BREAK_TYPE_LABEL: Record<string, string> = {
+  SHORT_BREAK_1: 'Morning Break (15m)',
+  SHORT_BREAK_2: 'Afternoon Break (15m)',
+  LUNCH: 'Lunch Break (45m)',
+  MISCELLANEOUS: 'Washroom / Misc (7m)',
+  AUTO_DISCONNECT: 'GPS Off Auto Break',
+  EMERGENCY: 'Emergency Break',
+};
+
+const BADGE_STYLE: Record<string, string> = {
+  SHORT_BREAK_1: 'bg-amber-100 text-amber-800',
+  SHORT_BREAK_2: 'bg-orange-100 text-orange-800',
+  LUNCH: 'bg-blue-100 text-blue-800',
+  MISCELLANEOUS: 'bg-purple-100 text-purple-800',
+  AUTO_DISCONNECT: 'bg-rose-100 text-rose-800',
+  'HALF DAY': 'bg-rose-100 text-rose-800',
+  'NOT CHECKED IN': 'bg-slate-200 text-slate-700',
+  WORKING: 'bg-emerald-100 text-emerald-800',
+  WFH: 'bg-indigo-100 text-indigo-800',
+  ACTIVE: 'bg-emerald-100 text-emerald-800',
+};
+
 export default function DashboardPage() {
   const [data, setData] = useState<OverviewData | null>(null);
   const [error, setError] = useState('');
+  const [detail, setDetail] = useState<DetailPayload | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
 
   useEffect(() => {
     apiFetch<OverviewData>('/dashboard/overview')
@@ -44,47 +84,90 @@ export default function DashboardPage() {
       .catch((err) => setError((err as Error).message));
   }, []);
 
-  const cards = [
-    { label: 'Total Employees', value: data?.totalEmployees ?? '—', icon: Users, color: 'text-gfe-navy' },
-    { label: 'Active Employees', value: data?.activeEmployees ?? '—', icon: CheckCircle2, color: 'text-emerald-600' },
-    { label: 'Present Today', value: data?.present ?? '—', icon: CheckCircle2, color: 'text-teal-600' },
-    { label: 'Absent Today', value: data?.absent ?? '—', icon: XCircle, color: 'text-rose-600' },
-    { label: 'On Break / Lunch', value: data ? data.onBreak + data.onLunch : '—', icon: Coffee, color: 'text-amber-600' },
-    { label: 'Working From Home', value: data?.wfhActive ?? '—', icon: Home, color: 'text-indigo-600' },
-    { label: 'Network Issues', value: data?.networkIssues ?? '—', icon: WifiOff, color: 'text-orange-600' },
-    { label: 'Attendance Deficit (m)', value: data?.totalDeficitMins ?? '—', icon: AlertTriangle, color: 'text-rose-600' },
-    { label: 'Departments', value: data?.departments ?? '—', icon: Building2, color: 'text-gfe-navy' },
-    { label: 'Pending WFH', value: data?.pendingWfhApprovals ?? '—', icon: CalendarClock, color: 'text-amber-600' },
-    { label: 'Pending Leaves', value: data?.pendingLeaveApprovals ?? '—', icon: CalendarClock, color: 'text-blue-600' },
-    { label: 'Monthly Payroll Liability', value: data ? `₹${data.monthlySalaryLiability}` : '—', icon: Wallet, color: 'text-emerald-700' },
+  const openDetail = async (type: string) => {
+    setDetailLoading(true);
+    setDetail({ type, title: 'Loading...', rows: [] });
+    try {
+      const res = await apiFetch<DetailPayload>(`/dashboard/details?type=${type}`);
+      setDetail(res);
+    } catch (e) {
+      setError((e as Error).message);
+      setDetail(null);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const cards: Array<{
+    label: string;
+    value: string | number;
+    icon: React.ComponentType<{ className?: string }>;
+    color: string;
+    detailType?: string;
+    href?: string;
+  }> = [
+    { label: 'Total Employees', value: data?.totalEmployees ?? '—', icon: Users, color: 'text-gfe-navy', detailType: 'total' },
+    { label: 'Active Employees', value: data?.activeEmployees ?? '—', icon: CheckCircle2, color: 'text-emerald-600', detailType: 'active' },
+    { label: 'Present Today', value: data?.present ?? '—', icon: CheckCircle2, color: 'text-teal-600', detailType: 'present' },
+    { label: 'Absent Today', value: data?.absent ?? '—', icon: XCircle, color: 'text-rose-600', detailType: 'absent' },
+    { label: 'On Break / Lunch', value: data ? data.onBreak + data.onLunch : '—', icon: Coffee, color: 'text-amber-600', detailType: 'onBreak' },
+    { label: 'Working From Home', value: data?.wfhActive ?? '—', icon: Home, color: 'text-indigo-600', detailType: 'wfh' },
+    { label: 'GPS / Network Issues', value: data?.networkIssues ?? '—', icon: WifiOff, color: 'text-orange-600', detailType: 'networkIssues' },
+    { label: 'Attendance Deficit (m)', value: data?.totalDeficitMins ?? '—', icon: AlertTriangle, color: 'text-rose-600', detailType: 'deficit' },
+    { label: 'Departments', value: data?.departments ?? '—', icon: Building2, color: 'text-gfe-navy', href: '/departments' },
+    { label: 'Pending WFH', value: data?.pendingWfhApprovals ?? '—', icon: CalendarClock, color: 'text-amber-600', href: '/wfh' },
+    { label: 'Pending Leaves', value: data?.pendingLeaveApprovals ?? '—', icon: CalendarClock, color: 'text-blue-600', href: '/leave' },
+    { label: 'Monthly Payroll Liability', value: data ? `₹${data.monthlySalaryLiability}` : '—', icon: Wallet, color: 'text-emerald-700', href: '/payroll' },
   ];
 
   return (
     <ErpShell
       title="Executive Overview"
-      subtitle="Guardian Financial Experts — Real-Time Workforce & Payroll Telemetry"
+      subtitle="Guardian Financial Experts — Click any card to view live employee breakdown"
     >
       {error && (
         <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-          Live API notice: {error}. Ensure the NestJS API and PostgreSQL database are running.
+          Live API notice: {error}.
         </div>
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {cards.map((card) => {
           const Icon = card.icon;
-          return (
-            <div key={card.label} className="gfe-card p-5 flex items-start justify-between">
+          const inner = (
+            <div className="gfe-card p-5 flex items-start justify-between cursor-pointer transition hover:border-gfe-navy/40 hover:shadow-md h-full">
               <div>
                 <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
                   {card.label}
                 </p>
                 <p className="mt-2 text-2xl font-bold text-slate-900">{card.value}</p>
+                <p className="mt-1 text-[11px] font-medium text-blue-600 inline-flex items-center gap-0.5">
+                  View details <ChevronRight className="h-3 w-3" />
+                </p>
               </div>
               <div className="rounded-lg bg-slate-100 p-2.5">
                 <Icon className={`h-5 w-5 ${card.color}`} />
               </div>
             </div>
+          );
+
+          if (card.href) {
+            return (
+              <Link key={card.label} href={card.href} className="block">
+                {inner}
+              </Link>
+            );
+          }
+
+          return (
+            <button
+              key={card.label}
+              type="button"
+              onClick={() => card.detailType && void openDetail(card.detailType)}
+              className="text-left w-full"
+            >
+              {inner}
+            </button>
           );
         })}
       </div>
@@ -94,16 +177,18 @@ export default function DashboardPage() {
           <h2 className="text-sm font-bold text-gfe-navy">Governance & Policy Snapshot</h2>
           <ul className="mt-4 space-y-2.5 text-sm text-slate-600">
             <li className="flex justify-between border-b border-slate-100 pb-2">
-              <span>Office Attendance Network</span>
-              <span className="font-semibold text-slate-900">Airtel Fibre (Agent-Managed)</span>
+              <span>Office Verification Mode</span>
+              <Link href="/network" className="font-semibold text-emerald-700 hover:underline">
+                GPS Geofencing (View / Edit)
+              </Link>
+            </li>
+            <li className="flex justify-between border-b border-slate-100 pb-2">
+              <span>Standard Shift (Mon–Sat)</span>
+              <span className="font-semibold text-slate-900">10:30 AM – 6:00 PM IST</span>
             </li>
             <li className="flex justify-between border-b border-slate-100 pb-2">
               <span>Daily Deficit Carry-Forward</span>
               <span className="font-semibold text-emerald-700">Disabled (Strict Daily Isolation)</span>
-            </li>
-            <li className="flex justify-between border-b border-slate-100 pb-2">
-              <span>Simultaneous Break Concurrency</span>
-              <span className="font-semibold text-slate-900">Transactional DB Lock Enforced</span>
             </li>
             <li className="flex justify-between">
               <span>Payroll Arithmetic</span>
@@ -115,27 +200,65 @@ export default function DashboardPage() {
         <div className="gfe-card p-6">
           <h2 className="text-sm font-bold text-gfe-navy">Pending Approvals Queue</h2>
           <div className="mt-4 space-y-3">
-            <div className="flex items-center justify-between rounded-lg bg-slate-50 px-4 py-3">
-              <span className="text-sm text-slate-700">WFH Applications</span>
+            <Link href="/wfh" className="flex items-center justify-between rounded-lg bg-slate-50 px-4 py-3 hover:bg-slate-100 transition">
+              <span className="text-sm font-medium text-slate-700">WFH Applications</span>
               <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
-                {data?.pendingWfhApprovals ?? 0} pending
+                {data?.pendingWfhApprovals ?? 0} pending →
               </span>
-            </div>
-            <div className="flex items-center justify-between rounded-lg bg-slate-50 px-4 py-3">
-              <span className="text-sm text-slate-700">Leave Requests</span>
+            </Link>
+            <Link href="/leave" className="flex items-center justify-between rounded-lg bg-slate-50 px-4 py-3 hover:bg-slate-100 transition">
+              <span className="text-sm font-medium text-slate-700">Leave Requests</span>
               <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-bold text-blue-800">
-                {data?.pendingLeaveApprovals ?? 0} pending
+                {data?.pendingLeaveApprovals ?? 0} pending →
               </span>
-            </div>
-            <div className="flex items-center justify-between rounded-lg bg-slate-50 px-4 py-3">
-              <span className="text-sm text-slate-700">Payroll Runs Awaiting Approval</span>
+            </Link>
+            <Link href="/payroll" className="flex items-center justify-between rounded-lg bg-slate-50 px-4 py-3 hover:bg-slate-100 transition">
+              <span className="text-sm font-medium text-slate-700">Payroll Runs Awaiting Approval</span>
               <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
-                {data?.pendingPayrollApprovals ?? 0} pending
+                {data?.pendingPayrollApprovals ?? 0} pending →
               </span>
-            </div>
+            </Link>
           </div>
         </div>
       </div>
+
+      {/* Interactive Drill-Down Modal */}
+      {detail && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl max-h-[80vh] flex flex-col">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+              <div>
+                <h3 className="text-base font-bold text-gfe-navy">{detail.title}</h3>
+                <p className="text-xs text-slate-500">{detailLoading ? 'Fetching live data...' : `${detail.rows.length} employee(s)`}</p>
+              </div>
+              <button onClick={() => setDetail(null)} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto flex-1 divide-y divide-slate-100">
+              {!detailLoading && detail.rows.length === 0 && (
+                <div className="py-10 text-center text-sm text-slate-400">No employees match this category right now.</div>
+              )}
+              {detail.rows.map((r) => (
+                <div key={r.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-semibold text-slate-900">
+                      {r.name} <span className="font-mono text-xs font-normal text-slate-400">({r.code})</span>
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      {r.department} • {r.extra}
+                    </div>
+                  </div>
+                  <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${BADGE_STYLE[r.badge] || 'bg-slate-100 text-slate-700'}`}>
+                    {BREAK_TYPE_LABEL[r.badge] || r.badge}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </ErpShell>
   );
 }
