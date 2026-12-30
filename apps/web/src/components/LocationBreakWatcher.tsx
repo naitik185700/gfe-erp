@@ -50,7 +50,9 @@ export function LocationBreakWatcher({ user }: { user: CurrentUser | null }) {
 
         if (res.autoBreakActive) {
           setAlertText(
-            `Please keep GPS Location ON inside the office.`,
+            res.reason
+              ? `${res.reason} — Please keep GPS Location ON inside the office.`
+              : `Please keep GPS Location ON inside the office.`,
           );
         } else if (res.status === 'AUTO_BREAK_ENDED' && res.salaryDeductionTriggered && canSeeGpsDetails) {
           setAlertText(

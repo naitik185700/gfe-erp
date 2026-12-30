@@ -212,8 +212,15 @@ export default function AttendancePage() {
       }
       navigator.geolocation.getCurrentPosition(
         (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
-        () => resolve({}),
-        { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 },
+        () => {
+          // Indoor phones often time out on high-accuracy GPS — fall back to Wi-Fi/cell location
+          navigator.geolocation.getCurrentPosition(
+            (pos2) => resolve({ latitude: pos2.coords.latitude, longitude: pos2.coords.longitude }),
+            () => resolve({}),
+            { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 },
+          );
+        },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 },
       );
     });
 
