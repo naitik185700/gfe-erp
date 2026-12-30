@@ -11,25 +11,20 @@ interface Payslip {
   payslipNumber: string;
   periodYear: number;
   periodMonth: number;
-  netPayable: string;
   paymentStatus: string;
   employee: { employeeCode: string; fullName: string };
   entry: {
-    bonusAmount: string;
-    overtimeAmount: string;
     totalDeficitMins: number;
     rawDeficitMins?: number;
     recoveredDeficitMins?: number;
     remainingDeficitMins?: number;
-    grossEarnings: string;
+    unpaidLeaveDays?: string;
   };
 }
 
 export default function PayslipsPage() {
   const [items, setItems] = useState<Payslip[]>([]);
   const [editing, setEditing] = useState<Payslip | null>(null);
-  const [bonusAmount, setBonusAmount] = useState('0');
-  const [overtimeAmount, setOvertimeAmount] = useState('0');
   const [reason, setReason] = useState('');
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
@@ -62,33 +57,9 @@ export default function PayslipsPage() {
 
   const openEdit = (p: Payslip) => {
     setEditing(p);
-    setBonusAmount(p.entry?.bonusAmount || '0');
-    setOvertimeAmount(p.entry?.overtimeAmount || '0');
     setReason('');
     setMsg('');
     setError('');
-  };
-
-  const saveEdit = async () => {
-    if (!editing || !reason.trim()) {
-      setError('A description/reason is required to adjust payslips.');
-      return;
-    }
-    try {
-      await apiFetch(`/payroll/entries/${editing.entryId}/adjust`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          bonusAmount: Number(bonusAmount),
-          overtimeAmount: Number(overtimeAmount),
-          reason: reason.trim(),
-        }),
-      });
-      setMsg(`Updated payslip ${editing.payslipNumber} (saved to Audit Logs).`);
-      setEditing(null);
-      load();
-    } catch (e) {
-      setError((e as Error).message);
-    }
   };
 
   const waiveDeductions = async () => {
@@ -140,9 +111,9 @@ export default function PayslipsPage() {
               <th className="px-4 py-3">Payslip No</th>
               <th className="px-4 py-3">Employee</th>
               <th className="px-4 py-3">Period</th>
-              <th className="px-4 py-3">Gross</th>
-              <th className="px-4 py-3">Deduction Time</th>
-              <th className="px-4 py-3">Net Payable</th>
+              <th className="px-4 py-3">Total Breached</th>
+              <th className="px-4 py-3">Completed (Post-20th)</th>
+              <th className="px-4 py-3">Remaining Deduction Time</th>
               <th className="px-4 py-3">Actions</th>
             </tr>
           </thead>
@@ -157,16 +128,9 @@ export default function PayslipsPage() {
                   )}
                 </td>
                 <td className="px-4 py-3">{p.periodYear}-{String(p.periodMonth).padStart(2, '0')}</td>
-                <td className="px-4 py-3 text-slate-700">₹{p.entry?.grossEarnings ?? '0'}</td>
-                <td className="px-4 py-3 text-rose-600 font-semibold">
-                  {p.entry?.remainingDeficitMins ?? p.entry?.totalDeficitMins ?? 0} mins
-                  {(p.entry?.recoveredDeficitMins ?? 0) > 0 && (
-                    <div className="text-[10px] font-normal text-emerald-700">
-                      {p.entry.recoveredDeficitMins}m recovered
-                    </div>
-                  )}
-                </td>
-                <td className="px-4 py-3 font-bold text-emerald-700">₹{p.netPayable}</td>
+                <td className="px-4 py-3 text-slate-700">{p.entry?.rawDeficitMins ?? p.entry?.totalDeficitMins ?? 0} mins</td>
+                <td className="px-4 py-3 text-emerald-700 font-medium">{p.entry?.recoveredDeficitMins ?? 0} mins</td>
+                <td className="px-4 py-3 text-rose-600 font-semibold">{p.entry?.remainingDeficitMins ?? p.entry?.totalDeficitMins ?? 0} mins</td>
                 <td className="px-4 py-3 space-x-3 whitespace-nowrap">
                   <button onClick={() => void downloadPdf(p.id, p.payslipNumber)} className="inline-flex items-center gap-1 text-xs font-semibold text-gfe-navy hover:underline">
                     <Download className="h-3.5 w-3.5" /> PDF
@@ -212,33 +176,20 @@ export default function PayslipsPage() {
                   <strong>{editing.entry?.remainingDeficitMins ?? editing.entry?.totalDeficitMins ?? 0} mins</strong>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Bonus (INR)</label>
-                  <input className="gfe-input" type="number" step="0.01" value={bonusAmount} onChange={(e) => setBonusAmount(e.target.value)} />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-600 mb-1">Overtime (INR)</label>
-                  <input className="gfe-input" type="number" step="0.01" value={overtimeAmount} onChange={(e) => setOvertimeAmount(e.target.value)} />
-                </div>
-              </div>
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Reason / Description *</label>
-                <textarea className="gfe-input" rows={2} placeholder="Required: explain adjustment..." value={reason} onChange={(e) => setReason(e.target.value)} required />
+                <textarea className="gfe-input" rows={2} placeholder="Required: explain clearing deduction time..." value={reason} onChange={(e) => setReason(e.target.value)} required />
               </div>
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button onClick={() => setEditing(null)} className="gfe-btn-secondary text-xs">Cancel</button>
               <button
                 type="button"
                 onClick={() => void waiveDeductions()}
-                className="text-xs font-semibold text-rose-600 hover:underline"
+                className="gfe-btn-primary text-xs bg-rose-600 hover:bg-rose-700"
               >
                 Clear All Deductions
               </button>
-              <div className="flex gap-2">
-                <button onClick={() => setEditing(null)} className="gfe-btn-secondary text-xs">Cancel</button>
-                <button onClick={() => void saveEdit()} className="gfe-btn-primary text-xs">Save Changes</button>
-              </div>
             </div>
           </div>
         </div>

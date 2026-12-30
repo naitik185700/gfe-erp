@@ -422,7 +422,7 @@ export class PayrollService {
         entries: { select: { totalDeficitMins: true } },
       },
     });
-    return runs.map(({ entries, totalDeductions: _hiddenDeductions, ...rest }) => ({
+    return runs.map(({ entries, totalDeductions: _hiddenDeductions, totalGross: _hiddenGross, totalNet: _hiddenNet, ...rest }) => ({
       ...rest,
       totalDeficitMins: entries.reduce((sum, e) => sum + e.totalDeficitMins, 0),
     }));
@@ -449,9 +449,6 @@ export class PayrollService {
         },
         entry: {
           select: {
-            bonusAmount: true,
-            overtimeAmount: true,
-            grossEarnings: true,
             totalDeficitMins: true,
             totalBreakMins: true,
             approvedOvertimeMins: true,
@@ -461,14 +458,11 @@ export class PayrollService {
         },
       },
     });
-    return rows.map((p) => {
+    return rows.map(({ netPayable: _hiddenNet, ...p }) => {
       const b = (p.entry?.breakdown as Record<string, unknown> | null) ?? {};
       return {
         ...p,
         entry: {
-          bonusAmount: p.entry.bonusAmount.toString(),
-          overtimeAmount: p.entry.overtimeAmount.toString(),
-          grossEarnings: p.entry.grossEarnings.toString(),
           totalDeficitMins: p.entry.totalDeficitMins,
           totalBreakMins: p.entry.totalBreakMins,
           approvedOvertimeMins: p.entry.approvedOvertimeMins,
@@ -519,29 +513,17 @@ export class PayrollService {
     doc.text(`Payable Days: ${payslip.entry.payableDays} / ${payslip.entry.scheduledWorkingDays}`);
     doc.moveDown();
 
-    doc.fontSize(12).text('Earnings', { underline: true });
-    doc.fontSize(10);
-    doc.text(`Basic Salary: INR ${payslip.entry.basicAmount}`);
-    doc.text(`HRA: INR ${payslip.entry.hraAmount}`);
-    doc.text(`Allowances: INR ${payslip.entry.allowanceAmount}`);
-    doc.text(`Overtime: INR ${payslip.entry.overtimeAmount}`);
-    doc.text(`Gross Earnings: INR ${payslip.entry.grossEarnings}`);
-    doc.moveDown();
-
     const b = (payslip.entry.breakdown as Record<string, unknown> | null) ?? {};
     const rawMins = Number(b.rawDeficitMins ?? payslip.entry.totalDeficitMins);
     const recoveredMins = Number(b.recoveredDeficitMins ?? 0);
     const remainingMins = Number(b.remainingDeficitMins ?? payslip.entry.totalDeficitMins);
 
-    doc.fontSize(12).text('Deduction Time Summary (Minutes Only)', { underline: true });
+    doc.fontSize(12).text('Attendance & Time Summary (Minutes Only)', { underline: true });
     doc.fontSize(10);
     doc.text(`Total Breached Time: ${rawMins} mins`);
     doc.text(`Completed via Extra Time (Post-20th): ${recoveredMins} mins`);
     doc.text(`Remaining Deduction Time: ${remainingMins} mins`);
     doc.text(`Unpaid Leave Days: ${payslip.entry.unpaidLeaveDays}`);
-    doc.moveDown();
-
-    doc.fontSize(14).fillColor('#065f46').text(`NET PAYABLE: INR ${payslip.netPayable}`, { align: 'right' });
     doc.end();
 
     const buffer = await done;

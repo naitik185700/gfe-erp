@@ -146,7 +146,7 @@ export default function DashboardPage() {
     { label: 'Departments', value: data?.departments ?? '—', icon: Building2, color: 'text-gfe-navy', href: '/departments' },
     { label: 'Pending WFH', value: data?.pendingWfhApprovals ?? '—', icon: CalendarClock, color: 'text-amber-600', href: '/wfh' },
     { label: 'Pending Leaves', value: data?.pendingLeaveApprovals ?? '—', icon: CalendarClock, color: 'text-blue-600', href: '/leave' },
-    { label: 'Monthly Payroll Liability', value: data ? `₹${data.monthlySalaryLiability}` : '—', icon: Wallet, color: 'text-emerald-700', href: '/payroll' },
+    { label: 'Payroll Runs', value: data?.pendingPayrollApprovals ?? '—', icon: Wallet, color: 'text-emerald-700', href: '/payroll' },
   ];
 
   return (

@@ -626,19 +626,6 @@ export default function EmployeesPage() {
             </div>
 
             <div>
-              <label className="text-xs font-medium text-slate-600 mb-1 block">Monthly Salary (optional)</label>
-              <input
-                className="gfe-input w-full"
-                type="number"
-                min="0"
-                step="100"
-                placeholder="e.g. 50000"
-                value={form.monthlySalary}
-                onChange={(e) => setForm({ ...form, monthlySalary: e.target.value })}
-              />
-            </div>
-
-            <div>
               <label className="text-xs font-medium text-slate-600 mb-1 block">Mobile Number</label>
               <input
                 className="gfe-input w-full"
@@ -840,9 +827,6 @@ export default function EmployeesPage() {
                   <div><span className="text-slate-500">Manager:</span> <strong>{selectedEmp.managerRelations?.[0]?.manager.fullName || '—'}</strong></div>
                   <div><span className="text-slate-500">Status:</span> <strong>{selectedEmp.status}</strong></div>
                   <div><span className="text-slate-500">Joined:</span> <strong>{selectedEmp.joiningDate?.slice(0, 10)}</strong></div>
-                  {selectedEmp.monthlySalary !== undefined && selectedEmp.monthlySalary !== null && (
-                    <div><span className="text-slate-500">Monthly Salary:</span> <strong>₹{selectedEmp.monthlySalary.toLocaleString()}</strong></div>
-                  )}
                 </div>
 
                 {/* Login Account */}
@@ -1030,7 +1014,6 @@ export default function EmployeesPage() {
                 <option value="NOTICE_PERIOD">NOTICE_PERIOD</option>
                 <option value="ON_LEAVE">ON_LEAVE</option>
               </select>
-              <input className="gfe-input" type="number" min="0" placeholder="Monthly Salary" value={editForm.monthlySalary} onChange={(e) => setEditForm({ ...editForm, monthlySalary: e.target.value })} />
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setEditEmp(null)} className="rounded-lg border px-4 py-2 text-xs font-semibold text-slate-600">Cancel</button>
