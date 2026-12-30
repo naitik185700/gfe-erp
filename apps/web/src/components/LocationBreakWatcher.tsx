@@ -64,10 +64,30 @@ export function LocationBreakWatcher({ user }: { user: CurrentUser | null }) {
             longitude: pos.coords.longitude,
           });
         },
-        () => {
-          void sendStatus({ locationEnabled: false });
+        (err) => {
+          // Only treat PERMISSION_DENIED (1) as Location actually turned OFF.
+          // Indoor GPS TIMEOUT (3) or POSITION_UNAVAILABLE (2) should retry low-accuracy instead of falsely starting a break.
+          if (err.code === err.PERMISSION_DENIED) {
+            void sendStatus({ locationEnabled: false });
+          } else {
+            navigator.geolocation.getCurrentPosition(
+              (pos) => {
+                void sendStatus({
+                  locationEnabled: true,
+                  latitude: pos.coords.latitude,
+                  longitude: pos.coords.longitude,
+                });
+              },
+              (err2) => {
+                if (err2.code === err2.PERMISSION_DENIED) {
+                  void sendStatus({ locationEnabled: false });
+                }
+              },
+              { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 },
+            );
+          }
         },
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 },
       );
     };
 

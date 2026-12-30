@@ -89,7 +89,10 @@ export default function DashboardPage() {
 
   const loadDashboard = () => {
     apiFetch<OverviewData>('/dashboard/overview')
-      .then(setData)
+      .then((res) => {
+        setData(res);
+        setError('');
+      })
       .catch((err) => setError((err as Error).message));
     apiFetch<DetailPayload>('/dashboard/details?type=onBreak')
       .then((res) => setLiveBreaks(res.rows))
