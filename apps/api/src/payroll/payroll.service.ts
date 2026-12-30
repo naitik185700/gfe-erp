@@ -413,11 +413,19 @@ export class PayrollService {
     return updated;
   }
 
-  listRuns() {
-    return this.prisma.payrollRun.findMany({
+  async listRuns() {
+    const runs = await this.prisma.payrollRun.findMany({
       orderBy: { createdAt: 'desc' },
-      include: { period: true, _count: { select: { entries: true } } },
+      include: {
+        period: true,
+        _count: { select: { entries: true } },
+        entries: { select: { totalDeficitMins: true } },
+      },
     });
+    return runs.map(({ entries, totalDeductions: _hiddenDeductions, ...rest }) => ({
+      ...rest,
+      totalDeficitMins: entries.reduce((sum, e) => sum + e.totalDeficitMins, 0),
+    }));
   }
 
   async listPayslips(user: AuthenticatedUser) {
@@ -428,7 +436,7 @@ export class PayrollService {
     if (!canReadAll) {
       throw new ForbiddenException('Salary, deductions, and payslips are strictly restricted to HR & Super Admin.');
     }
-    return this.prisma.payslip.findMany({
+    const rows = await this.prisma.payslip.findMany({
       orderBy: [{ periodYear: 'desc' }, { periodMonth: 'desc' }],
       include: {
         employee: {
@@ -439,8 +447,37 @@ export class PayrollService {
             department: { select: { name: true } },
           },
         },
-        entry: true,
+        entry: {
+          select: {
+            bonusAmount: true,
+            overtimeAmount: true,
+            grossEarnings: true,
+            totalDeficitMins: true,
+            totalBreakMins: true,
+            approvedOvertimeMins: true,
+            unpaidLeaveDays: true,
+            breakdown: true,
+          },
+        },
       },
+    });
+    return rows.map((p) => {
+      const b = (p.entry?.breakdown as Record<string, unknown> | null) ?? {};
+      return {
+        ...p,
+        entry: {
+          bonusAmount: p.entry.bonusAmount.toString(),
+          overtimeAmount: p.entry.overtimeAmount.toString(),
+          grossEarnings: p.entry.grossEarnings.toString(),
+          totalDeficitMins: p.entry.totalDeficitMins,
+          totalBreakMins: p.entry.totalBreakMins,
+          approvedOvertimeMins: p.entry.approvedOvertimeMins,
+          unpaidLeaveDays: p.entry.unpaidLeaveDays.toString(),
+          rawDeficitMins: Number(b.rawDeficitMins ?? p.entry.totalDeficitMins),
+          recoveredDeficitMins: Number(b.recoveredDeficitMins ?? 0),
+          remainingDeficitMins: Number(b.remainingDeficitMins ?? p.entry.totalDeficitMins),
+        },
+      };
     });
   }
 
@@ -491,14 +528,17 @@ export class PayrollService {
     doc.text(`Gross Earnings: INR ${payslip.entry.grossEarnings}`);
     doc.moveDown();
 
-    doc.fontSize(12).text('Deductions', { underline: true });
+    const b = (payslip.entry.breakdown as Record<string, unknown> | null) ?? {};
+    const rawMins = Number(b.rawDeficitMins ?? payslip.entry.totalDeficitMins);
+    const recoveredMins = Number(b.recoveredDeficitMins ?? 0);
+    const remainingMins = Number(b.remainingDeficitMins ?? payslip.entry.totalDeficitMins);
+
+    doc.fontSize(12).text('Deduction Time Summary (Minutes Only)', { underline: true });
     doc.fontSize(10);
-    doc.text(`Provident Fund (PF): INR ${payslip.entry.pfDeduction}`);
-    doc.text(`ESI: INR ${payslip.entry.esiDeduction}`);
-    doc.text(`Professional Tax (PT): INR ${payslip.entry.ptDeduction}`);
-    doc.text(`Unpaid Leave Deduction: INR ${payslip.entry.unpaidLeaveDeduction}`);
-    doc.text(`Deficit Deduction: INR ${payslip.entry.deficitDeduction}`);
-    doc.text(`Total Deductions: INR ${payslip.entry.totalDeductions}`);
+    doc.text(`Total Breached Time: ${rawMins} mins`);
+    doc.text(`Completed via Extra Time (Post-20th): ${recoveredMins} mins`);
+    doc.text(`Remaining Deduction Time: ${remainingMins} mins`);
+    doc.text(`Unpaid Leave Days: ${payslip.entry.unpaidLeaveDays}`);
     doc.moveDown();
 
     doc.fontSize(14).fillColor('#065f46').text(`NET PAYABLE: INR ${payslip.netPayable}`, { align: 'right' });

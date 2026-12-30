@@ -17,12 +17,11 @@ interface Payslip {
   entry: {
     bonusAmount: string;
     overtimeAmount: string;
-    deficitDeduction: string;
-    unpaidLeaveDeduction: string;
-    otherDeductions: string;
     totalDeficitMins: number;
+    rawDeficitMins?: number;
+    recoveredDeficitMins?: number;
+    remainingDeficitMins?: number;
     grossEarnings: string;
-    totalDeductions: string;
   };
 }
 
@@ -31,9 +30,6 @@ export default function PayslipsPage() {
   const [editing, setEditing] = useState<Payslip | null>(null);
   const [bonusAmount, setBonusAmount] = useState('0');
   const [overtimeAmount, setOvertimeAmount] = useState('0');
-  const [deficitDeduction, setDeficitDeduction] = useState('0');
-  const [unpaidLeaveDeduction, setUnpaidLeaveDeduction] = useState('0');
-  const [otherDeductions, setOtherDeductions] = useState('0');
   const [reason, setReason] = useState('');
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
@@ -68,9 +64,6 @@ export default function PayslipsPage() {
     setEditing(p);
     setBonusAmount(p.entry?.bonusAmount || '0');
     setOvertimeAmount(p.entry?.overtimeAmount || '0');
-    setDeficitDeduction(p.entry?.deficitDeduction || '0');
-    setUnpaidLeaveDeduction(p.entry?.unpaidLeaveDeduction || '0');
-    setOtherDeductions(p.entry?.otherDeductions || '0');
     setReason('');
     setMsg('');
     setError('');
@@ -78,7 +71,7 @@ export default function PayslipsPage() {
 
   const saveEdit = async () => {
     if (!editing || !reason.trim()) {
-      setError('A description/reason is required to edit deductions or payslips.');
+      setError('A description/reason is required to adjust payslips.');
       return;
     }
     try {
@@ -87,13 +80,33 @@ export default function PayslipsPage() {
         body: JSON.stringify({
           bonusAmount: Number(bonusAmount),
           overtimeAmount: Number(overtimeAmount),
-          deficitDeduction: Number(deficitDeduction),
-          unpaidLeaveDeduction: Number(unpaidLeaveDeduction),
-          otherDeductions: Number(otherDeductions),
           reason: reason.trim(),
         }),
       });
-      setMsg(`Updated deductions & payslip ${editing.payslipNumber} (saved to Audit Logs).`);
+      setMsg(`Updated payslip ${editing.payslipNumber} (saved to Audit Logs).`);
+      setEditing(null);
+      load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const waiveDeductions = async () => {
+    if (!editing || !reason.trim()) {
+      setError('Please enter a reason before clearing deduction time.');
+      return;
+    }
+    try {
+      await apiFetch(`/payroll/entries/${editing.entryId}/adjust`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          deficitDeduction: 0,
+          unpaidLeaveDeduction: 0,
+          otherDeductions: 0,
+          reason: reason.trim(),
+        }),
+      });
+      setMsg(`Cleared all deductions for ${editing.payslipNumber} (saved to Audit Logs).`);
       setEditing(null);
       load();
     } catch (e) {
@@ -128,7 +141,7 @@ export default function PayslipsPage() {
               <th className="px-4 py-3">Employee</th>
               <th className="px-4 py-3">Period</th>
               <th className="px-4 py-3">Gross</th>
-              <th className="px-4 py-3">Deductions</th>
+              <th className="px-4 py-3">Deduction Time</th>
               <th className="px-4 py-3">Net Payable</th>
               <th className="px-4 py-3">Actions</th>
             </tr>
@@ -145,7 +158,14 @@ export default function PayslipsPage() {
                 </td>
                 <td className="px-4 py-3">{p.periodYear}-{String(p.periodMonth).padStart(2, '0')}</td>
                 <td className="px-4 py-3 text-slate-700">₹{p.entry?.grossEarnings ?? '0'}</td>
-                <td className="px-4 py-3 text-rose-600 font-semibold">₹{p.entry?.totalDeductions ?? '0'}</td>
+                <td className="px-4 py-3 text-rose-600 font-semibold">
+                  {p.entry?.remainingDeficitMins ?? p.entry?.totalDeficitMins ?? 0} mins
+                  {(p.entry?.recoveredDeficitMins ?? 0) > 0 && (
+                    <div className="text-[10px] font-normal text-emerald-700">
+                      {p.entry.recoveredDeficitMins}m recovered
+                    </div>
+                  )}
+                </td>
                 <td className="px-4 py-3 font-bold text-emerald-700">₹{p.netPayable}</td>
                 <td className="px-4 py-3 space-x-3 whitespace-nowrap">
                   <button onClick={() => void downloadPdf(p.id, p.payslipNumber)} className="inline-flex items-center gap-1 text-xs font-semibold text-gfe-navy hover:underline">
@@ -178,17 +198,19 @@ export default function PayslipsPage() {
               </button>
             </div>
             <div className="grid grid-cols-1 gap-3 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-600 mb-1">Per-Min Breach / Deficit Deduction (INR)</label>
-                <input className="gfe-input" type="number" step="0.01" value={deficitDeduction} onChange={(e) => setDeficitDeduction(e.target.value)} />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-600 mb-1">Unpaid Leave Deduction (INR)</label>
-                <input className="gfe-input" type="number" step="0.01" value={unpaidLeaveDeduction} onChange={(e) => setUnpaidLeaveDeduction(e.target.value)} />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-600 mb-1">Other / Custom Deduction (INR)</label>
-                <input className="gfe-input" type="number" step="0.01" value={otherDeductions} onChange={(e) => setOtherDeductions(e.target.value)} />
+              <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 space-y-1 text-slate-700">
+                <div className="flex justify-between">
+                  <span>Total Breached Time:</span>
+                  <strong>{editing.entry?.rawDeficitMins ?? editing.entry?.totalDeficitMins ?? 0} mins</strong>
+                </div>
+                <div className="flex justify-between text-emerald-700">
+                  <span>Completed (Post-20th Extra Time):</span>
+                  <strong>{editing.entry?.recoveredDeficitMins ?? 0} mins</strong>
+                </div>
+                <div className="flex justify-between text-rose-700">
+                  <span>Remaining Deduction Time:</span>
+                  <strong>{editing.entry?.remainingDeficitMins ?? editing.entry?.totalDeficitMins ?? 0} mins</strong>
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
@@ -202,20 +224,16 @@ export default function PayslipsPage() {
               </div>
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Reason / Description *</label>
-                <textarea className="gfe-input" rows={2} placeholder="Required: explain deduction change..." value={reason} onChange={(e) => setReason(e.target.value)} required />
+                <textarea className="gfe-input" rows={2} placeholder="Required: explain adjustment..." value={reason} onChange={(e) => setReason(e.target.value)} required />
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setDeficitDeduction('0');
-                  setUnpaidLeaveDeduction('0');
-                  setOtherDeductions('0');
-                }}
+                onClick={() => void waiveDeductions()}
                 className="text-xs font-semibold text-rose-600 hover:underline"
               >
-                Remove All Deductions (₹0)
+                Clear All Deductions
               </button>
               <div className="flex gap-2">
                 <button onClick={() => setEditing(null)} className="gfe-btn-secondary text-xs">Cancel</button>

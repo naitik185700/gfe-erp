@@ -8,7 +8,7 @@ interface PayrollRun {
   id: string;
   status: string;
   totalGross: string;
-  totalDeductions: string;
+  totalDeficitMins?: number;
   totalNet: string;
   employeeCount: number;
   period: { year: number; month: number; status: string };
@@ -66,7 +66,7 @@ export default function PayrollPage() {
               <th className="px-4 py-3">Period</th>
               <th className="px-4 py-3">Employees</th>
               <th className="px-4 py-3">Gross</th>
-              <th className="px-4 py-3">Deductions</th>
+              <th className="px-4 py-3">Deduction Time</th>
               <th className="px-4 py-3">Net Payable</th>
               <th className="px-4 py-3">Status</th>
               <th className="px-4 py-3">Action</th>
@@ -78,7 +78,7 @@ export default function PayrollPage() {
                 <td className="px-4 py-3 font-semibold">{r.period.year}-{String(r.period.month).padStart(2, '0')}</td>
                 <td className="px-4 py-3">{r.employeeCount}</td>
                 <td className="px-4 py-3">₹{r.totalGross}</td>
-                <td className="px-4 py-3 text-rose-600">₹{r.totalDeductions}</td>
+                <td className="px-4 py-3 text-rose-600 font-semibold">{r.totalDeficitMins ?? 0} mins</td>
                 <td className="px-4 py-3 font-bold text-emerald-700">₹{r.totalNet}</td>
                 <td className="px-4 py-3">
                   <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold">{r.status}</span>
