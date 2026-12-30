@@ -215,6 +215,18 @@ export class AttendanceService {
       const [startH, startM] = startTimeStr.split(':').map((v) => parseInt(v, 10));
       const istNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
       const istNowMins = istNow.getHours() * 60 + istNow.getMinutes();
+      const istDayOfMonth = istNow.getDate();
+
+      // Check-in window rule:
+      // Days 1–19: check-in is only allowed from 10:00 AM IST onwards (10:00–10:30 AM regular, 10:31–10:44 AM grace).
+      // From the 20th of the month onwards: early check-in before 10:00 AM is allowed to complete deduction recovery time.
+      const earlyCheckInAllowedFrom = 10 * 60; // 10:00 AM IST
+      if (istDayOfMonth < 20 && istNowMins < earlyCheckInAllowedFrom) {
+        throw new BadRequestException(
+          'Check-in opens at 10:00 AM IST (10:00 AM – 10:30 AM). Early check-in is only available from the 20th of the month.',
+        );
+      }
+
       const shiftStartMins = (Number.isFinite(startH) ? startH : 10) * 60 + (Number.isFinite(startM) ? startM : 30);
       lateArrivalMins = Math.max(0, istNowMins - shiftStartMins);
 
@@ -674,13 +686,27 @@ export class AttendanceService {
     });
 
     const totalDeficitMins = sessions.reduce((sum, s) => sum + s.deficitMins, 0);
+    // Strict rule: deduction CANNOT be completed on the same day it occurred;
+    // only extra time on clean days (deficitMins === 0) from the 20th onwards counts toward recovery.
     const post20thOvertimeMins = sessions
-      .filter((s) => s.workDate.getUTCDate() >= 20)
+      .filter((s) => s.workDate.getUTCDate() >= 20 && s.deficitMins === 0)
       .reduce((sum, s) => sum + s.overtimeMins, 0);
     const recoveredMins = Math.min(totalDeficitMins, post20thOvertimeMins);
     const remainingDeductionMins = Math.max(0, totalDeficitMins - recoveredMins);
     const completionPercent =
       totalDeficitMins === 0 ? 100 : Math.min(100, Math.round((recoveredMins / totalDeficitMins) * 100));
+
+    // Calculate day-by-day overtime target across remaining Mon–Sat working days in the month (starting today or 20th)
+    const lastDayOfMonth = new Date(istNow.getFullYear(), istNow.getMonth() + 1, 0).getDate();
+    const startPlanDay = Math.max(currentDayIst, 20);
+    let remainingWorkingDays = 0;
+    for (let d = startPlanDay; d <= lastDayOfMonth; d++) {
+      const dow = new Date(istNow.getFullYear(), istNow.getMonth(), d).getDay();
+      if (dow !== 0) remainingWorkingDays += 1; // Mon–Sat working days (exclude Sundays)
+    }
+    remainingWorkingDays = Math.max(1, remainingWorkingDays);
+    const dailyOvertimeTargetMins =
+      remainingDeductionMins > 0 ? Math.ceil(remainingDeductionMins / remainingWorkingDays) : 0;
 
     const fmtIstTime = (d?: Date | null) =>
       d
@@ -747,7 +773,7 @@ export class AttendanceService {
         });
       }
 
-      if (s.workDate.getUTCDate() >= 20 && s.overtimeMins > 0) {
+      if (s.workDate.getUTCDate() >= 20 && s.overtimeMins > 0 && s.deficitMins === 0) {
         dailyDetails.push({
           date: dateStr,
           time: `${fmtIstTime(s.checkInAt)} – ${fmtIstTime(s.checkOutAt)}`,
@@ -768,6 +794,8 @@ export class AttendanceService {
       recoveredMins,
       remainingDeductionMins,
       completionPercent,
+      remainingWorkingDays,
+      dailyOvertimeTargetMins,
       dailyDetails,
     };
   }

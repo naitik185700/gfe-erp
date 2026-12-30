@@ -232,9 +232,9 @@ export class PayrollService {
         );
         const totalDeficitMins = emp.attendanceSessions.reduce((s, a) => s + a.deficitMins, 0);
         const approvedOvertimeMins = emp.attendanceSessions.reduce((s, a) => s + a.overtimeMins, 0);
-        // Extra time worked on or after the 20th of the month automatically recovers/offsets deficit minutes
+        // Extra time worked on clean days (no same-day deficit) on or after the 20th automatically recovers deficit minutes
         const post20thOvertimeMins = emp.attendanceSessions
-          .filter((a) => a.workDate.getUTCDate() >= 20)
+          .filter((a) => a.workDate.getUTCDate() >= 20 && a.deficitMins === 0)
           .reduce((s, a) => s + a.overtimeMins, 0);
         const recoveredDeficitMins = Math.min(totalDeficitMins, post20thOvertimeMins);
         const remainingDeficitMins = Math.max(0, totalDeficitMins - recoveredDeficitMins);

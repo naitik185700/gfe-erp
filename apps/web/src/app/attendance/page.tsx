@@ -16,6 +16,8 @@ interface RecoverySummary {
   recoveredMins?: number;
   remainingDeductionMins?: number;
   completionPercent?: number;
+  remainingWorkingDays?: number;
+  dailyOvertimeTargetMins?: number;
   dailyDetails?: Array<{
     date: string;
     time: string;
@@ -347,7 +349,7 @@ export default function AttendancePage() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 mb-3">
                 <div className="rounded-lg bg-slate-50 p-3">
                   <div className="text-[11px] font-medium uppercase text-slate-500">Total Deduction Time</div>
                   <div className="text-lg font-bold text-rose-600">{recovery.totalDeficitMins ?? 0} mins</div>
@@ -359,6 +361,11 @@ export default function AttendancePage() {
                 <div className="rounded-lg bg-amber-50 p-3">
                   <div className="text-[11px] font-medium uppercase text-amber-700">Remaining Time</div>
                   <div className="text-lg font-bold text-amber-800">{recovery.remainingDeductionMins ?? 0} mins</div>
+                </div>
+                <div className="rounded-lg bg-indigo-50 p-3">
+                  <div className="text-[11px] font-medium uppercase text-indigo-700">Daily Target</div>
+                  <div className="text-lg font-bold text-indigo-800">{recovery.dailyOvertimeTargetMins ?? 0} mins/day</div>
+                  <div className="text-[10px] text-indigo-600">across {recovery.remainingWorkingDays ?? 1} working day(s)</div>
                 </div>
               </div>
 
