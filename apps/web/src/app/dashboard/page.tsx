@@ -35,6 +35,7 @@ interface OverviewData {
   pendingWfhApprovals: number;
   pendingLeaveApprovals: number;
   pendingPayrollApprovals: number;
+  lateGraceAlertsCount?: number;
   monthlySalaryLiability: string;
 }
 
@@ -48,6 +49,10 @@ interface DetailPayload {
     department: string;
     badge: string;
     extra: string;
+    count?: number;
+    totalLateMins?: number;
+    exceeded?: boolean;
+    dates?: Array<{ date: string; mins: number }>;
   }>;
 }
 
@@ -79,6 +84,8 @@ export default function DashboardPage() {
   const [detail, setDetail] = useState<DetailPayload | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [liveBreaks, setLiveBreaks] = useState<DetailPayload['rows']>([]);
+  const [lateGraceRows, setLateGraceRows] = useState<DetailPayload['rows']>([]);
+  const [canViewLateGrace, setCanViewLateGrace] = useState(false);
 
   const loadDashboard = () => {
     apiFetch<OverviewData>('/dashboard/overview')
@@ -87,6 +94,14 @@ export default function DashboardPage() {
     apiFetch<DetailPayload>('/dashboard/details?type=onBreak')
       .then((res) => setLiveBreaks(res.rows))
       .catch(() => {});
+    apiFetch<DetailPayload>('/dashboard/details?type=lateGrace')
+      .then((res) => {
+        setLateGraceRows(res.rows);
+        setCanViewLateGrace(true);
+      })
+      .catch(() => {
+        setCanViewLateGrace(false);
+      });
   };
 
   useEffect(() => {
@@ -125,6 +140,9 @@ export default function DashboardPage() {
     { label: 'Working From Home', value: data?.wfhActive ?? '—', icon: Home, color: 'text-indigo-600', detailType: 'wfh' },
     { label: 'GPS / Network Issues', value: data?.networkIssues ?? '—', icon: WifiOff, color: 'text-orange-600', detailType: 'networkIssues' },
     { label: 'Attendance Deficit (m)', value: data?.totalDeficitMins ?? '—', icon: AlertTriangle, color: 'text-rose-600', detailType: 'deficit' },
+    ...(canViewLateGrace
+      ? [{ label: 'Late Grace Alerts (>2x)', value: data?.lateGraceAlertsCount ?? 0, icon: AlertTriangle, color: 'text-rose-600', detailType: 'lateGrace' }]
+      : []),
     { label: 'Departments', value: data?.departments ?? '—', icon: Building2, color: 'text-gfe-navy', href: '/departments' },
     { label: 'Pending WFH', value: data?.pendingWfhApprovals ?? '—', icon: CalendarClock, color: 'text-amber-600', href: '/wfh' },
     { label: 'Pending Leaves', value: data?.pendingLeaveApprovals ?? '—', icon: CalendarClock, color: 'text-blue-600', href: '/leave' },
@@ -195,6 +213,69 @@ export default function DashboardPage() {
           );
         })}
       </div>
+
+      {/* Late Grace Time Report (HR & Super Admin Only) */}
+      {canViewLateGrace && (
+        <div className="mt-6 gfe-card p-6 border-l-4 border-l-rose-500">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-rose-600" />
+              <h2 className="text-sm font-bold text-gfe-navy">
+                Late Grace Time Tracking — This Month ({lateGraceRows.filter((r) => r.exceeded).length} alert{lateGraceRows.filter((r) => r.exceeded).length === 1 ? '' : 's'} &gt;2x)
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => void openDetail('lateGrace')}
+              className="text-xs font-semibold text-blue-600 hover:underline"
+            >
+              Open Full Report →
+            </button>
+          </div>
+          {lateGraceRows.length === 0 ? (
+            <p className="text-xs text-slate-400 py-2">No employees have used late grace time this month.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-500">
+                  <tr>
+                    <th className="px-3 py-2">Employee</th>
+                    <th className="px-3 py-2">Department</th>
+                    <th className="px-3 py-2">Times Used</th>
+                    <th className="px-3 py-2">Total Late (m)</th>
+                    <th className="px-3 py-2">Dates & Minutes</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {lateGraceRows.map((r) => (
+                    <tr key={r.id} className={r.exceeded ? 'bg-rose-50/70' : ''}>
+                      <td className="px-3 py-2.5 font-semibold text-slate-900">
+                        {r.name} <span className="font-mono font-normal text-slate-400">({r.code})</span>
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-600">{r.department}</td>
+                      <td className="px-3 py-2.5">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            r.exceeded ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {r.exceeded ? `ALERT (${r.count}x)` : `${r.count}x`}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 font-semibold text-slate-800">{r.totalLateMins ?? 0}m</td>
+                      <td className="px-3 py-2.5 text-slate-600">
+                        {r.dates && r.dates.length > 0
+                          ? r.dates.map((d) => `${d.date} (${d.mins}m)`).join(', ')
+                          : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Live Employees On Break / Lunch Section */}
       <div className="mt-6 gfe-card p-6">
@@ -309,7 +390,13 @@ export default function DashboardPage() {
                       {r.department} • {r.extra}
                     </div>
                   </div>
-                  <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${BADGE_STYLE[r.badge] || 'bg-slate-100 text-slate-700'}`}>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                      r.badge.startsWith('ALERT')
+                        ? 'bg-rose-100 text-rose-700'
+                        : BADGE_STYLE[r.badge] || 'bg-slate-100 text-slate-700'
+                    }`}
+                  >
                     {BREAK_TYPE_LABEL[r.badge] || r.badge}
                   </span>
                 </div>

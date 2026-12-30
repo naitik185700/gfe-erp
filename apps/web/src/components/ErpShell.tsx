@@ -155,6 +155,20 @@ export function ErpShell({
         setTimeout(() => setToast(null), 10_000);
       }
     });
+    socket.on('attendance:late-grace-alert', (msg: { payload?: { title?: string; message?: string } }) => {
+      const current = getStoredUser();
+      const isHrAdmin = Boolean(
+        current && (current.isSuperAdmin || current.roles.some((r) => ['SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'].includes(r.code))),
+      );
+      if (!isHrAdmin) return;
+      const p = msg?.payload;
+      if (p?.title) {
+        setToast({ title: p.title, message: p.message || '', link: '/dashboard' });
+        void sendMobileNotification(p.title, p.message || '', '/dashboard');
+        loadNotifications();
+        setTimeout(() => setToast(null), 12_000);
+      }
+    });
     return () => {
       socket.disconnect();
     };

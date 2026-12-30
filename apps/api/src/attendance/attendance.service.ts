@@ -7,6 +7,7 @@ import { CryptoService } from '../common/crypto.service';
 import { AuditService } from '../audit/audit.service';
 import { RbacResolverService } from '../rbac/rbac-resolver.service';
 import { AuthenticatedUser } from '../rbac/permissions.decorator';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 
 export function distanceMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371000; // Earth radius in meters
@@ -67,6 +68,7 @@ export class AttendanceService {
     private readonly crypto: CryptoService,
     private readonly audit: AuditService,
     private readonly rbac: RbacResolverService,
+    private readonly realtime: RealtimeGateway,
   ) {}
 
   private async getActivePolicyVersion(employeeId: string) {
@@ -296,9 +298,97 @@ export class AttendanceService {
       module: 'attendance',
       entityType: 'AttendanceSession',
       entityId: session.id,
-      afterData: { state: targetState, method, workDate: workDate.toISOString() },
+      afterData: { state: targetState, method, workDate: workDate.toISOString(), lateArrivalMins, usedRelaxation, isHalfDay },
       ipAddress: dto.clientIp,
     });
+
+    // Late Grace Limit Alert: if employee uses late grace time more than 2 times in a month, alert HR & Super Admin
+    if (usedRelaxation && !isExempt) {
+      const monthStart = new Date(Date.UTC(workDate.getUTCFullYear(), workDate.getUTCMonth(), 1));
+      const monthEnd = new Date(Date.UTC(workDate.getUTCFullYear(), workDate.getUTCMonth() + 1, 1));
+      const graceSessions = await this.prisma.attendanceSession.findMany({
+        where: {
+          employeeId: employee.id,
+          usedRelaxation: true,
+          workDate: { gte: monthStart, lt: monthEnd },
+        },
+        orderBy: { workDate: 'asc' },
+        select: { workDate: true, lateArrivalMins: true },
+      });
+
+      const graceCount = graceSessions.length;
+      if (graceCount > 2) {
+        const monthLabel = workDate.toLocaleString('en-IN', {
+          month: 'long',
+          year: 'numeric',
+          timeZone: 'UTC',
+        });
+        const totalLateMins = graceSessions.reduce((sum, s) => sum + s.lateArrivalMins, 0);
+        const datesList = graceSessions
+          .map((s) => `${s.workDate.toISOString().slice(0, 10)} (${s.lateArrivalMins}m)`)
+          .join(', ');
+
+        const recipients = await this.prisma.user.findMany({
+          where: {
+            isActive: true,
+            deletedAt: null,
+            userRoles: {
+              some: {
+                role: { code: { in: ['SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'] } },
+              },
+            },
+          },
+          select: { id: true },
+        });
+
+        const alertTitle = `Late Grace Alert: ${employee.fullName} (${graceCount}x in ${monthLabel})`;
+        const alertMessage = `${employee.fullName} (${employee.employeeCode}) has used late grace time ${graceCount} times this month (total ${totalLateMins}m late). Dates: ${datesList}.`;
+
+        if (recipients.length > 0) {
+          await this.prisma.notification.createMany({
+            data: recipients.map((r) => ({
+              userId: r.id,
+              title: alertTitle,
+              message: alertMessage,
+              type: 'ALERT',
+              link: '/dashboard',
+            })),
+          });
+        }
+
+        await this.audit.log({
+          actorId: user.id,
+          actorEmail: user.email,
+          action: 'LATE_GRACE_LIMIT_EXCEEDED',
+          module: 'attendance',
+          entityType: 'Employee',
+          entityId: employee.id,
+          afterData: {
+            employeeCode: employee.employeeCode,
+            fullName: employee.fullName,
+            graceCount,
+            totalLateMins,
+            monthLabel,
+            dates: graceSessions.map((s) => ({
+              date: s.workDate.toISOString().slice(0, 10),
+              lateArrivalMins: s.lateArrivalMins,
+            })),
+          },
+        });
+
+        this.realtime.broadcast('attendance:late-grace-alert', {
+          employeeId: employee.id,
+          employeeCode: employee.employeeCode,
+          fullName: employee.fullName,
+          count: graceCount,
+          totalLateMins,
+          lateArrivalMins,
+          monthLabel,
+          title: alertTitle,
+          message: alertMessage,
+        });
+      }
+    }
 
     return session;
   }
