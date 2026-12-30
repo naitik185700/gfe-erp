@@ -16,6 +16,13 @@ interface RecoverySummary {
   recoveredMins?: number;
   remainingDeductionMins?: number;
   completionPercent?: number;
+  dailyDetails?: Array<{
+    date: string;
+    time: string;
+    kind: 'DEDUCTION' | 'RECOVERY';
+    reason: string;
+    minutes: number;
+  }>;
 }
 
 interface AttendanceSession {
@@ -361,6 +368,37 @@ export default function AttendancePage() {
                   style={{ width: `${recovery.completionPercent ?? 0}%` }}
                 />
               </div>
+
+              {recovery.dailyDetails && recovery.dailyDetails.length > 0 && (
+                <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-500">
+                      <tr>
+                        <th className="px-3 py-2">Date</th>
+                        <th className="px-3 py-2">Time (IST)</th>
+                        <th className="px-3 py-2">Detail / Reason</th>
+                        <th className="px-3 py-2 text-right">Minutes</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {recovery.dailyDetails.map((d, idx) => (
+                        <tr key={`${d.date}-${d.time}-${idx}`} className={d.kind === 'RECOVERY' ? 'bg-emerald-50/40' : ''}>
+                          <td className="px-3 py-2 font-medium text-slate-800 whitespace-nowrap">{d.date}</td>
+                          <td className="px-3 py-2 text-slate-600 whitespace-nowrap">{d.time}</td>
+                          <td className="px-3 py-2 text-slate-700">{d.reason}</td>
+                          <td
+                            className={`px-3 py-2 text-right font-bold whitespace-nowrap ${
+                              d.kind === 'RECOVERY' ? 'text-emerald-700' : 'text-rose-600'
+                            }`}
+                          >
+                            {d.kind === 'RECOVERY' ? `+${d.minutes}m completed` : `-${d.minutes}m`}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
         </div>

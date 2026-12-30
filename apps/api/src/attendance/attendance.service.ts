@@ -653,7 +653,24 @@ export class AttendanceService {
         workDate: { gte: monthStart, lt: monthEnd },
       },
       orderBy: { workDate: 'asc' },
-      select: { workDate: true, deficitMins: true, overtimeMins: true },
+      select: {
+        workDate: true,
+        checkInAt: true,
+        checkOutAt: true,
+        deficitMins: true,
+        overtimeMins: true,
+        breaks: {
+          where: { isActive: false },
+          orderBy: { startedAt: 'asc' },
+          select: {
+            type: true,
+            startedAt: true,
+            endedAt: true,
+            durationMins: true,
+            reason: true,
+          },
+        },
+      },
     });
 
     const totalDeficitMins = sessions.reduce((sum, s) => sum + s.deficitMins, 0);
@@ -665,6 +682,82 @@ export class AttendanceService {
     const completionPercent =
       totalDeficitMins === 0 ? 100 : Math.min(100, Math.round((recoveredMins / totalDeficitMins) * 100));
 
+    const fmtIstTime = (d?: Date | null) =>
+      d
+        ? d.toLocaleTimeString('en-IN', {
+            timeZone: 'Asia/Kolkata',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: true,
+          })
+        : '—';
+
+    const breakLabel: Record<string, string> = {
+      SHORT_BREAK_1: 'Morning Break Exceeded',
+      SHORT_BREAK_2: 'Afternoon Break Exceeded',
+      LUNCH: 'Lunch Break Exceeded',
+      MISCELLANEOUS: 'Washroom / Misc Break Exceeded',
+      AUTO_DISCONNECT: 'GPS Off / Outside Office Break',
+    };
+
+    const breakLimit: Record<string, number> = {
+      SHORT_BREAK_1: 15,
+      SHORT_BREAK_2: 15,
+      LUNCH: 45,
+      MISCELLANEOUS: 8,
+      AUTO_DISCONNECT: 8,
+    };
+
+    const dailyDetails: Array<{
+      date: string;
+      time: string;
+      kind: 'DEDUCTION' | 'RECOVERY';
+      reason: string;
+      minutes: number;
+    }> = [];
+
+    for (const s of sessions) {
+      const dateStr = s.workDate.toISOString().slice(0, 10);
+      let breakExcessTotal = 0;
+
+      for (const b of s.breaks) {
+        const limit = breakLimit[b.type];
+        const dur = b.durationMins ?? 0;
+        if (limit !== undefined && dur > limit) {
+          const excess = dur - limit;
+          breakExcessTotal += excess;
+          dailyDetails.push({
+            date: dateStr,
+            time: `${fmtIstTime(b.startedAt)} – ${fmtIstTime(b.endedAt)}`,
+            kind: 'DEDUCTION',
+            reason: breakLabel[b.type] || b.reason || 'Break limit exceeded',
+            minutes: excess,
+          });
+        }
+      }
+
+      const remainingShiftDeficit = Math.max(0, s.deficitMins - breakExcessTotal);
+      if (remainingShiftDeficit > 0) {
+        dailyDetails.push({
+          date: dateStr,
+          time: `${fmtIstTime(s.checkInAt)} – ${fmtIstTime(s.checkOutAt)}`,
+          kind: 'DEDUCTION',
+          reason: 'Working time deficit',
+          minutes: remainingShiftDeficit,
+        });
+      }
+
+      if (s.workDate.getUTCDate() >= 20 && s.overtimeMins > 0) {
+        dailyDetails.push({
+          date: dateStr,
+          time: `${fmtIstTime(s.checkInAt)} – ${fmtIstTime(s.checkOutAt)}`,
+          kind: 'RECOVERY',
+          reason: 'Extra time completed (post-20th)',
+          minutes: s.overtimeMins,
+        });
+      }
+    }
+
     return {
       visible: true,
       isAfter20th,
@@ -675,6 +768,7 @@ export class AttendanceService {
       recoveredMins,
       remainingDeductionMins,
       completionPercent,
+      dailyDetails,
     };
   }
 

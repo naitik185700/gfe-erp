@@ -234,6 +234,11 @@ export class DashboardController {
               department: { select: { name: true } },
             },
           },
+          breaks: {
+            where: { isActive: false },
+            orderBy: { startedAt: 'asc' },
+            select: { type: true, startedAt: true, endedAt: true, durationMins: true },
+          },
         },
       });
 
@@ -244,22 +249,48 @@ export class DashboardController {
         deficit: 'Employees With Attendance Deficit Today',
       };
 
+      const fmtIst = (d?: Date | null) =>
+        d
+          ? new Date(d).toLocaleTimeString('en-IN', {
+              timeZone: 'Asia/Kolkata',
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          : '—';
+
+      const breakLimits: Record<string, number> = {
+        SHORT_BREAK_1: 15,
+        SHORT_BREAK_2: 15,
+        LUNCH: 45,
+        MISCELLANEOUS: 8,
+        AUTO_DISCONNECT: 8,
+      };
+
       return {
         type,
         title: titleMap[type] || 'Attendance Details',
-        rows: sessions.map((s) => ({
-          id: s.id,
-          code: s.employee.employeeCode,
-          name: s.employee.fullName,
-          department: s.employee.department?.name || 'Unassigned',
-          badge: s.isHalfDay ? 'HALF DAY' : s.state,
-          extra:
-            type === 'deficit'
-              ? `Deficit: ${s.deficitMins}m`
-              : s.checkInAt
-                ? `Checked in ${new Date(s.checkInAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })}`
-                : '—',
-        })),
+        rows: sessions.map((s) => {
+          let extra = s.checkInAt ? `Checked in ${fmtIst(s.checkInAt)}` : '—';
+          if (type === 'deficit') {
+            const overrunParts = s.breaks
+              .filter((b) => breakLimits[b.type] !== undefined && (b.durationMins ?? 0) > breakLimits[b.type])
+              .map(
+                (b) =>
+                  `${b.type} ${fmtIst(b.startedAt)}–${fmtIst(b.endedAt)} (+${(b.durationMins ?? 0) - breakLimits[b.type]}m)`,
+              );
+            extra = `${s.workDate.toISOString().slice(0, 10)} • Total: ${s.deficitMins}m${
+              overrunParts.length > 0 ? ` • ${overrunParts.join(', ')}` : ` • Shift ${fmtIst(s.checkInAt)}–${fmtIst(s.checkOutAt)}`
+            }`;
+          }
+          return {
+            id: s.id,
+            code: s.employee.employeeCode,
+            name: s.employee.fullName,
+            department: s.employee.department?.name || 'Unassigned',
+            badge: s.isHalfDay ? 'HALF DAY' : s.state,
+            extra,
+          };
+        }),
       };
     }
 
