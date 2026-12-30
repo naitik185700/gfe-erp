@@ -56,6 +56,12 @@ export class AttendanceController {
     return this.service.checkOut(user, clientIp);
   }
 
+  @Get('my-recovery')
+  @RequirePermissions('attendance.read')
+  myRecovery(@CurrentUser() user: AuthenticatedUser) {
+    return this.service.getMyRecoverySummary(user);
+  }
+
   @Get('sessions')
   @RequirePermissions('attendance.read')
   findSessions(

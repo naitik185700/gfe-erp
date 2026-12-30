@@ -91,11 +91,11 @@ export function BreakOverrunWatcher({ user }: { user: CurrentUser | null }) {
 
         if (elapsedMins >= limitMins) {
           const overBy = elapsedMins - limitMins;
-          const title = `${label} Time Exceeded!`;
+          const title = `${label} Exceeded — Deduction Started!`;
           const message =
             overBy === 0
-              ? `Your ${limitMins}-min ${label.toLowerCase()} is over. Please return and click End Break now.`
-              : `Exceeded by ${overBy} min(s) (${elapsedMins}m / ${limitMins}m). Please return and click End Break immediately.`;
+              ? `Your ${limitMins}-min ${label.toLowerCase()} is over. Deduction time has started — end break now. You can complete it with extra time from the 20th of the month.`
+              : `Exceeded by ${overBy} min(s) (${elapsedMins}m / ${limitMins}m). Deduction time has started — return and click End Break now. You can complete it via extra time after the 20th.`;
 
           setBanner({ level: 'critical', title, message });
 

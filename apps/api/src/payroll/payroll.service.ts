@@ -232,6 +232,12 @@ export class PayrollService {
         );
         const totalDeficitMins = emp.attendanceSessions.reduce((s, a) => s + a.deficitMins, 0);
         const approvedOvertimeMins = emp.attendanceSessions.reduce((s, a) => s + a.overtimeMins, 0);
+        // Extra time worked on or after the 20th of the month automatically recovers/offsets deficit minutes
+        const post20thOvertimeMins = emp.attendanceSessions
+          .filter((a) => a.workDate.getUTCDate() >= 20)
+          .reduce((s, a) => s + a.overtimeMins, 0);
+        const recoveredDeficitMins = Math.min(totalDeficitMins, post20thOvertimeMins);
+        const remainingDeficitMins = Math.max(0, totalDeficitMins - recoveredDeficitMins);
 
         const paidLeaveDays = emp.leaveApplications
           .filter((l) => l.leaveType.isPaid)
@@ -256,14 +262,14 @@ export class PayrollService {
           scheduledWorkingDays: period.workingDays,
           paidLeaveDays,
           unpaidLeaveDays,
-          totalDeficitMins,
+          totalDeficitMins: remainingDeficitMins,
           approvedOvertimeMins,
           requiredDailyMins: activePolicy?.requiredProductiveMins ?? 375,
           overtimeMultiplier: activePolicy?.overtimeMultiplier.toString() ?? '1.50',
           pfApplicable: salary.pfApplicable,
           esiApplicable: salary.esiApplicable,
           ptApplicable: salary.ptApplicable,
-          deductDeficit: !isExemptEmployee && totalDeficitMins > 0,
+          deductDeficit: !isExemptEmployee && remainingDeficitMins > 0,
         });
 
         await tx.payrollEntry.create({
@@ -280,7 +286,7 @@ export class PayrollService {
             requiredMins,
             actualProductiveMins,
             totalBreakMins,
-            totalDeficitMins,
+            totalDeficitMins: remainingDeficitMins,
             approvedOvertimeMins,
             basicAmount: calc.basicAmount,
             hraAmount: calc.hraAmount,
@@ -296,7 +302,13 @@ export class PayrollService {
             otherDeductions: calc.otherDeductions,
             totalDeductions: calc.totalDeductions,
             netPayable: calc.netPayable,
-            breakdown: calc,
+            breakdown: {
+              ...calc,
+              rawDeficitMins: totalDeficitMins,
+              post20thOvertimeMins,
+              recoveredDeficitMins,
+              remainingDeficitMins,
+            },
             status: PayrollStatus.PREVIEW,
           },
         });

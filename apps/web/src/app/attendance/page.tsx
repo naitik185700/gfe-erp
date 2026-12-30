@@ -1,9 +1,22 @@
 'use client';
 
 import { ChangeEvent, useEffect, useRef, useState } from 'react';
-import { Camera, Coffee, Edit3, Eye, LogIn, LogOut, RefreshCw, Upload, X } from 'lucide-react';
+import { AlertTriangle, Camera, Coffee, Edit3, Eye, LogIn, LogOut, RefreshCw, Upload, X } from 'lucide-react';
 import { ErpShell } from '@/components/ErpShell';
 import { API_URL, apiFetch, getAccessToken, getStoredUser, hasPermission } from '@/lib/api';
+
+interface RecoverySummary {
+  visible: boolean;
+  isAfter20th: boolean;
+  currentDayIst: number;
+  monthLabel: string;
+  message?: string;
+  totalDeficitMins?: number;
+  post20thOvertimeMins?: number;
+  recoveredMins?: number;
+  remainingDeductionMins?: number;
+  completionPercent?: number;
+}
 
 interface AttendanceSession {
   id: string;
@@ -38,6 +51,11 @@ export default function AttendancePage() {
   const [correctState, setCorrectState] = useState('WORKING');
   const [correctReason, setCorrectReason] = useState('');
   const [viewingPhoto, setViewingPhoto] = useState<{ name: string; date: string; url: string } | null>(null);
+  const [recovery, setRecovery] = useState<RecoverySummary | null>(null);
+  const [breakExceededPopup, setBreakExceededPopup] = useState<{
+    durationMins: number;
+    excessMins: number;
+  } | null>(null);
   const canCorrect = hasPermission(getStoredUser(), 'attendance.correct');
 
   const openPhoto = async (s: AttendanceSession) => {
@@ -85,6 +103,9 @@ export default function AttendancePage() {
     apiFetch<AttendanceSession[]>('/attendance/sessions')
       .then(setSessions)
       .catch((e) => setError((e as Error).message));
+    apiFetch<RecoverySummary>('/attendance/my-recovery')
+      .then(setRecovery)
+      .catch(() => {});
   };
 
   useEffect(load, []);
@@ -234,8 +255,12 @@ export default function AttendancePage() {
         },
       );
       if (action === 'end' && res?.salaryDeductionTriggered) {
+        setBreakExceededPopup({
+          durationMins: res.durationMins ?? 0,
+          excessMins: res.excessMins ?? 0,
+        });
         setError(
-          `Break ended (${res.durationMins ?? 0}m). Limit exceeded by ${res.excessMins}m — recorded for HR review.`,
+          `Break ended (${res.durationMins ?? 0}m). Limit exceeded by ${res.excessMins}m — deduction time started.`,
         );
       } else {
         setMsg(action === 'start' ? 'Break started. Wi-Fi disconnect is permitted during your break.' : 'Break ended.');
@@ -282,6 +307,63 @@ export default function AttendancePage() {
           <LogOut className="h-4 w-4" /> Check Out
         </button>
       </div>
+
+      {/* Post-20th Deduction Time Recovery Card (No ₹ Salary Amounts Shown) */}
+      {recovery && (
+        <div className="gfe-card p-5 mb-6 border-l-4 border-l-indigo-500">
+          {!recovery.visible ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-gfe-navy">Deduction Time Recovery — {recovery.monthLabel}</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {recovery.message || 'Deduction time and extra-time recovery tracking unlock on the 20th of the month.'}
+                </p>
+              </div>
+              <span className="rounded-full bg-slate-100 px-3 py-1 text-[11px] font-semibold text-slate-600">
+                Unlocks on 20th
+              </span>
+            </div>
+          ) : (
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div>
+                  <h3 className="text-sm font-bold text-gfe-navy">
+                    Deduction Time Recovery — {recovery.monthLabel}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Extra working time completed from the 20th onwards automatically offsets your deduction minutes.
+                  </p>
+                </div>
+                <span className="rounded-full bg-indigo-100 px-3 py-1 text-xs font-bold text-indigo-800">
+                  {recovery.completionPercent ?? 0}% Completed
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
+                <div className="rounded-lg bg-slate-50 p-3">
+                  <div className="text-[11px] font-medium uppercase text-slate-500">Total Deduction Time</div>
+                  <div className="text-lg font-bold text-rose-600">{recovery.totalDeficitMins ?? 0} mins</div>
+                </div>
+                <div className="rounded-lg bg-emerald-50 p-3">
+                  <div className="text-[11px] font-medium uppercase text-emerald-700">Completed (Extra Time)</div>
+                  <div className="text-lg font-bold text-emerald-700">{recovery.recoveredMins ?? 0} mins</div>
+                </div>
+                <div className="rounded-lg bg-amber-50 p-3">
+                  <div className="text-[11px] font-medium uppercase text-amber-700">Remaining Time</div>
+                  <div className="text-lg font-bold text-amber-800">{recovery.remainingDeductionMins ?? 0} mins</div>
+                </div>
+              </div>
+
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                  style={{ width: `${recovery.completionPercent ?? 0}%` }}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Live Camera Check-In Modal */}
       {cameraOpen && (
@@ -416,6 +498,40 @@ export default function AttendancePage() {
           </tbody>
         </table>
       </div>
+
+      {/* Break Exceeded — Deduction Started Pop-up */}
+      {breakExceededPopup && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border-t-4 border-t-rose-600">
+            <div className="flex items-start justify-between gap-3 mb-3">
+              <div className="flex items-center gap-2 text-rose-700">
+                <AlertTriangle className="h-6 w-6 shrink-0" />
+                <h3 className="text-base font-bold">Break Limit Exceeded — Deduction Started</h3>
+              </div>
+              <button
+                onClick={() => setBreakExceededPopup(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <p className="text-sm text-slate-700 leading-relaxed mb-3">
+              Your break lasted <strong>{breakExceededPopup.durationMins} minutes</strong>, exceeding the allowed limit by{' '}
+              <strong className="text-rose-700">{breakExceededPopup.excessMins} minute(s)</strong>. Deduction time has started.
+            </p>
+            <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900 mb-5">
+              You will be able to view your total deduction time and complete it by working extra time from the{' '}
+              <strong>20th of this month</strong>.
+            </div>
+            <button
+              onClick={() => setBreakExceededPopup(null)}
+              className="gfe-btn-primary w-full justify-center"
+            >
+              I Understand
+            </button>
+          </div>
+        </div>
+      )}
 
       {viewingPhoto && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">

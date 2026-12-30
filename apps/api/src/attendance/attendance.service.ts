@@ -614,6 +614,70 @@ export class AttendanceService {
     return updated;
   }
 
+  async getMyRecoverySummary(user: AuthenticatedUser) {
+    const now = new Date();
+    const istNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+    const currentDayIst = istNow.getDate();
+    const isAfter20th = currentDayIst >= 20;
+    const isHrOrAdmin =
+      user.isSuperAdmin ||
+      user.roles.some((r) => ['SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'].includes(r.code));
+    const monthLabel = istNow.toLocaleString('en-IN', { month: 'long', year: 'numeric' });
+
+    if (!user.employeeId) {
+      return {
+        visible: false,
+        isAfter20th,
+        currentDayIst,
+        monthLabel,
+        message: 'No employee profile linked to this account.',
+      };
+    }
+
+    // Employees can ONLY see deduction time and recovery progress from the 20th of the month onwards.
+    if (!isAfter20th && !isHrOrAdmin) {
+      return {
+        visible: false,
+        isAfter20th: false,
+        currentDayIst,
+        monthLabel,
+        message: `Deduction time and extra-time recovery tracking unlock on the 20th of ${monthLabel}.`,
+      };
+    }
+
+    const monthStart = new Date(Date.UTC(istNow.getFullYear(), istNow.getMonth(), 1));
+    const monthEnd = new Date(Date.UTC(istNow.getFullYear(), istNow.getMonth() + 1, 1));
+    const sessions = await this.prisma.attendanceSession.findMany({
+      where: {
+        employeeId: user.employeeId,
+        workDate: { gte: monthStart, lt: monthEnd },
+      },
+      orderBy: { workDate: 'asc' },
+      select: { workDate: true, deficitMins: true, overtimeMins: true },
+    });
+
+    const totalDeficitMins = sessions.reduce((sum, s) => sum + s.deficitMins, 0);
+    const post20thOvertimeMins = sessions
+      .filter((s) => s.workDate.getUTCDate() >= 20)
+      .reduce((sum, s) => sum + s.overtimeMins, 0);
+    const recoveredMins = Math.min(totalDeficitMins, post20thOvertimeMins);
+    const remainingDeductionMins = Math.max(0, totalDeficitMins - recoveredMins);
+    const completionPercent =
+      totalDeficitMins === 0 ? 100 : Math.min(100, Math.round((recoveredMins / totalDeficitMins) * 100));
+
+    return {
+      visible: true,
+      isAfter20th,
+      currentDayIst,
+      monthLabel,
+      totalDeficitMins,
+      post20thOvertimeMins,
+      recoveredMins,
+      remainingDeductionMins,
+      completionPercent,
+    };
+  }
+
   async getCheckInImage(user: AuthenticatedUser, sessionId: string): Promise<Buffer> {
     const session = await this.prisma.attendanceSession.findUnique({
       where: { id: sessionId },
