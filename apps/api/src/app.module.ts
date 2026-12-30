@@ -19,6 +19,7 @@ import { PoliciesModule } from './policies/policies.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { AnnouncementsModule } from './announcements/announcements.module';
 
 @Module({
   imports: [
@@ -46,6 +47,7 @@ import { NotificationsModule } from './notifications/notifications.module';
     DashboardModule,
     RealtimeModule,
     NotificationsModule,
+    AnnouncementsModule,
   ],
   providers: [
     {

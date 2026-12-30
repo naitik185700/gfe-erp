@@ -15,6 +15,7 @@ import {
   Home,
   LayoutDashboard,
   LogOut,
+  Megaphone,
   Menu,
   Plug,
   Receipt,
@@ -34,9 +35,11 @@ import { ADMIN_NAV_ITEMS, BRAND } from '@gfe/shared';
 import { CurrentUser, WS_URL, apiFetch, clearTokens, getStoredUser, hasPermission } from '@/lib/api';
 import { BreakOverrunWatcher } from '@/components/BreakOverrunWatcher';
 import { LocationBreakWatcher } from '@/components/LocationBreakWatcher';
+import { sendMobileNotification } from '@/lib/notify';
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   overview: LayoutDashboard,
+  announcements: Megaphone,
   employees: Users,
   departments: Building2,
   teams: UserCheck,
@@ -74,6 +77,9 @@ export function ErpShell({
   const [wsConnected, setWsConnected] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [prevUnread, setPrevUnread] = useState<number | null>(null);
+  const [toast, setToast] = useState<{ title: string; message: string; link?: string } | null>(null);
+  const [notifPerm, setNotifPerm] = useState<string>('default');
   const [notifications, setNotifications] = useState<
     Array<{ id: string; title: string; message: string; isRead: boolean; createdAt: string; link?: string | null }>
   >([]);
@@ -83,15 +89,33 @@ export function ErpShell({
       .then((res) => {
         setNotifications(res.items);
         setUnreadCount(res.unreadCount);
+        setPrevUnread((prev) => {
+          if (prev !== null && res.unreadCount > prev && res.items[0]) {
+            void sendMobileNotification(res.items[0].title, res.items[0].message, res.items[0].link || '/announcements');
+          }
+          return res.unreadCount;
+        });
       })
       .catch(() => {});
   };
 
   useEffect(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      setNotifPerm(Notification.permission);
+    }
     loadNotifications();
-    const timer = setInterval(loadNotifications, 30000);
+    const timer = setInterval(loadNotifications, 20000);
     return () => clearInterval(timer);
   }, []);
+
+  const enablePhoneAlerts = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    const perm = await Notification.requestPermission();
+    setNotifPerm(perm);
+    if (perm === 'granted') {
+      void sendMobileNotification('GFE ERP Alerts Active', 'You will now receive mobile alerts & sound for announcements and WFH updates.', '/announcements');
+    }
+  };
 
   const markAllRead = async () => {
     try {
@@ -120,6 +144,17 @@ export function ErpShell({
     const socket = io(WS_URL, { withCredentials: true, autoConnect: true });
     socket.on('connect', () => setWsConnected(true));
     socket.on('disconnect', () => setWsConnected(false));
+    socket.on('announcement:created', (msg: { payload?: { title?: string; message?: string; priority?: string } }) => {
+      const a = msg?.payload;
+      if (a?.title) {
+        const title = a.priority === 'URGENT' ? `[URGENT] ${a.title}` : a.title;
+        const body = a.message || '';
+        setToast({ title, message: body, link: '/announcements' });
+        void sendMobileNotification(title, body, '/announcements');
+        loadNotifications();
+        setTimeout(() => setToast(null), 10_000);
+      }
+    });
     return () => {
       socket.disconnect();
     };
@@ -242,6 +277,14 @@ export function ErpShell({
                       </button>
                     )}
                   </div>
+                  {notifPerm === 'default' && (
+                    <button
+                      onClick={() => void enablePhoneAlerts()}
+                      className="w-full bg-blue-50 px-4 py-2 text-left text-[11px] font-semibold text-blue-700 hover:bg-blue-100 border-b border-blue-100"
+                    >
+                      Enable phone alerts &amp; notification sound →
+                    </button>
+                  )}
                   <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
                     {notifications.length === 0 && (
                       <div className="px-4 py-6 text-center text-xs text-slate-400">No notifications yet.</div>
@@ -286,6 +329,19 @@ export function ErpShell({
         <LocationBreakWatcher user={user} />
         <BreakOverrunWatcher user={user} />
         <main className="flex-1 p-4 lg:p-8">{children}</main>
+        {toast && (
+          <Link
+            href={toast.link || '/announcements'}
+            onClick={() => setToast(null)}
+            className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:w-96 z-50 rounded-xl bg-gfe-navy p-4 text-white shadow-2xl border border-gfe-gold/50"
+          >
+            <div className="flex items-center gap-2 text-xs font-bold text-gfe-gold uppercase tracking-wide">
+              <Megaphone className="h-4 w-4" /> New Announcement
+            </div>
+            <div className="mt-1 text-sm font-bold">{toast.title}</div>
+            <div className="mt-0.5 text-xs text-slate-200 line-clamp-2">{toast.message}</div>
+          </Link>
+        )}
       </div>
     </div>
   );

@@ -1176,3 +1176,15 @@ model Notification {
   @@index([userId, isRead])
   @@index([createdAt])
 }
+
+model Announcement {
+  id             String   @id @default(cuid())
+  title          String
+  message        String
+  priority       String   @default("NORMAL") // NORMAL, IMPORTANT, URGENT
+  createdById    String
+  createdByEmail String
+  createdAt      DateTime @default(now())
+
+  @@index([createdAt])
+}
