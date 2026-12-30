@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Headers, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { NetworkEventType } from '@prisma/client';
-import { IsArray, IsEnum, IsNumber, IsObject, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsBoolean, IsEnum, IsNumber, IsObject, IsOptional, IsString } from 'class-validator';
 import { NetworkService } from './network.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PermissionsGuard } from '../rbac/permissions.guard';
@@ -9,6 +9,13 @@ import { AuthenticatedUser, CurrentUser, RequirePermissions } from '../rbac/perm
 
 class UpdateNetworkIpsDto {
   @IsArray() allowedPublicIps: string[];
+}
+
+class UpdateGeofenceDto {
+  @IsNumber() latitude: number;
+  @IsNumber() longitude: number;
+  @IsNumber() geofenceRadiusMeters: number;
+  @IsBoolean() requireGeofence: boolean;
 }
 
 class RegisterAgentDto {
@@ -49,6 +56,18 @@ export class NetworkController {
     @Body() dto: UpdateNetworkIpsDto,
   ) {
     return this.service.updateNetworkIps(user.id, id, dto.allowedPublicIps);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('network.manage')
+  @Patch('offices/:id/geofence')
+  updateGeofence(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateGeofenceDto,
+  ) {
+    return this.service.updateOfficeGeofence(user.id, id, dto);
   }
 
   @ApiBearerAuth()

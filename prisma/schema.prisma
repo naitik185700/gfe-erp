@@ -278,15 +278,19 @@ model UserPermissionOverride {
 // ============================================================================
 
 model Office {
-  id        String   @id @default(cuid())
-  name      String
-  code      String   @unique
-  address   String?
-  city      String?
-  timezone  String   @default("Asia/Kolkata")
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id                   String   @id @default(cuid())
+  name                 String
+  code                 String   @unique
+  address              String?
+  city                 String?
+  timezone             String   @default("Asia/Kolkata")
+  latitude             Float?
+  longitude            Float?
+  geofenceRadiusMeters Int      @default(50)
+  requireGeofence      Boolean  @default(false)
+  isActive             Boolean  @default(true)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
 
   networks         OfficeNetwork[]
   employees        Employee[]

@@ -16,8 +16,52 @@ export class NetworkService {
 
   listNetworks() {
     return this.prisma.officeNetwork.findMany({
-      include: { office: { select: { id: true, name: true, code: true } }, agents: true },
+      include: {
+        office: {
+          select: {
+            id: true,
+            name: true,
+            code: true,
+            latitude: true,
+            longitude: true,
+            geofenceRadiusMeters: true,
+            requireGeofence: true,
+          },
+        },
+        agents: true,
+      },
     });
+  }
+
+  async updateOfficeGeofence(
+    actorId: string,
+    officeId: string,
+    dto: { latitude: number; longitude: number; geofenceRadiusMeters: number; requireGeofence: boolean },
+  ) {
+    const safeRadius = Math.max(5, Math.min(5000, Math.round(dto.geofenceRadiusMeters || 50)));
+    const updated = await this.prisma.office.update({
+      where: { id: officeId },
+      data: {
+        latitude: dto.latitude,
+        longitude: dto.longitude,
+        geofenceRadiusMeters: safeRadius,
+        requireGeofence: dto.requireGeofence,
+      },
+    });
+    await this.audit.log({
+      actorId,
+      action: 'OFFICE_GEOFENCE_UPDATED',
+      module: 'network',
+      entityType: 'Office',
+      entityId: officeId,
+      afterData: {
+        latitude: dto.latitude,
+        longitude: dto.longitude,
+        geofenceRadiusMeters: safeRadius,
+        requireGeofence: dto.requireGeofence,
+      },
+    });
+    return updated;
   }
 
   async updateNetworkIps(actorId: string, networkId: string, allowedPublicIps: string[]) {

@@ -174,16 +174,31 @@ export default function AttendancePage() {
     reader.readAsDataURL(file);
   };
 
+  const getGpsCoords = (): Promise<{ latitude?: number; longitude?: number }> =>
+    new Promise((resolve) => {
+      if (typeof window === 'undefined' || !navigator.geolocation) {
+        resolve({});
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+        () => resolve({}),
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 },
+      );
+    });
+
   const submitCheckIn = async (imageBase64?: string) => {
     setBusy(true);
     setError('');
     setMsg('');
     try {
+      const coords = await getGpsCoords();
       await apiFetch('/attendance/check-in', {
         method: 'POST',
-        body: JSON.stringify(
-          imageBase64 ? { imageBase64, imageMimeType: 'image/jpeg' } : {},
-        ),
+        body: JSON.stringify({
+          ...(imageBase64 ? { imageBase64, imageMimeType: 'image/jpeg' } : {}),
+          ...coords,
+        }),
       });
       setMsg('Checked in successfully.');
       closeModal();

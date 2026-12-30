@@ -8,6 +8,18 @@ import { AuditService } from '../audit/audit.service';
 import { RbacResolverService } from '../rbac/rbac-resolver.service';
 import { AuthenticatedUser } from '../rbac/permissions.decorator';
 
+export function distanceMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371000; // Earth radius in meters
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.round(R * c);
+}
+
 export function isUserExemptFromRestrictions(user: AuthenticatedUser): boolean {
   if (user.isSuperAdmin) return true;
   const list = (process.env.EXEMPT_USER_EMAILS || '')
@@ -89,6 +101,8 @@ export class AttendanceService {
       deviceId?: string;
       imageBase64?: string;
       imageMimeType?: string;
+      latitude?: number;
+      longitude?: number;
       clientIp: string;
     },
   ) {
@@ -127,15 +141,51 @@ export class AttendanceService {
       },
     });
 
-    const networks = employee.office?.networks?.length
-      ? employee.office.networks
-      : await this.prisma.officeNetwork.findMany({ where: { isActive: true } });
-    const isOfficeIpAllowed = this.isIpAllowedForOffice(dto.clientIp, networks);
+    // Resolve office for geofence/IP checks (fallback to primary active office if employee.officeId is null)
+    const targetOffice =
+      employee.office ??
+      (await this.prisma.office.findFirst({
+        where: { isActive: true },
+        include: { networks: { where: { isActive: true } } },
+      }));
 
-    if (!isExempt && !approvedWfh && policyVersion.requireOfficeWifi && !isOfficeIpAllowed) {
-      throw new ForbiddenException(
-        `Office Wi-Fi verification failed (detected IP: ${dto.clientIp.replace(/^::ffff:/, '')}). Connect to the authorized office network or apply for date-specific WFH.`,
-      );
+    const networks = targetOffice?.networks?.length
+      ? targetOffice.networks
+      : await this.prisma.officeNetwork.findMany({ where: { isActive: true } });
+
+    const geofenceActive = Boolean(
+      targetOffice?.requireGeofence &&
+        targetOffice.latitude !== null &&
+        targetOffice.longitude !== null,
+    );
+
+    if (!isExempt && !approvedWfh) {
+      if (geofenceActive) {
+        if (dto.latitude === undefined || dto.longitude === undefined) {
+          throw new ForbiddenException(
+            'Office GPS location is required to check in. Please allow Location access in your browser/phone and try again.',
+          );
+        }
+        const dist = distanceMeters(
+          dto.latitude,
+          dto.longitude,
+          targetOffice!.latitude!,
+          targetOffice!.longitude!,
+        );
+        const radius = targetOffice!.geofenceRadiusMeters || 50;
+        if (dist > radius) {
+          throw new ForbiddenException(
+            `Outside office location (${dist}m away; max ${radius}m allowed). Please check in from inside the office or apply for WFH.`,
+          );
+        }
+      } else if (policyVersion.requireOfficeWifi) {
+        const isOfficeIpAllowed = this.isIpAllowedForOffice(dto.clientIp, networks);
+        if (!isOfficeIpAllowed) {
+          throw new ForbiddenException(
+            `Office Wi-Fi verification failed (detected IP: ${dto.clientIp.replace(/^::ffff:/, '')}). Connect to the authorized office network or apply for date-specific WFH.`,
+          );
+        }
+      }
     }
 
     // Image verification & reuse prevention (exempt for Super Admin owner & Development department)
