@@ -34,6 +34,29 @@ export function toWorkDate(date: Date = new Date()): Date {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
 }
 
+export function calculateOutsideShiftOvertimeMins(
+  checkInAt: Date,
+  checkOutAt: Date,
+  shiftStartTime = '10:30',
+  shiftEndTime = '18:00',
+): number {
+  const [startH, startM] = shiftStartTime.split(':').map((v) => parseInt(v, 10));
+  const [endH, endM] = shiftEndTime.split(':').map((v) => parseInt(v, 10));
+  const shiftStartMins = (Number.isFinite(startH) ? startH : 10) * 60 + (Number.isFinite(startM) ? startM : 30);
+  const shiftEndMins = (Number.isFinite(endH) ? endH : 18) * 60 + (Number.isFinite(endM) ? endM : 0);
+
+  const inIst = new Date(checkInAt.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+  const outIst = new Date(checkOutAt.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+  const checkInIstMins = inIst.getHours() * 60 + inIst.getMinutes();
+  const checkOutIstMins = outIst.getHours() * 60 + outIst.getMinutes();
+
+  // Skipping tea breaks or lunch does NOT earn overtime.
+  // Only early check-in (before shift start) or staying late after office hours (after shift end) counts.
+  const earlyMins = Math.max(0, shiftStartMins - checkInIstMins);
+  const lateStayMins = Math.max(0, checkOutIstMins - shiftEndMins);
+  return earlyMins + lateStayMins;
+}
+
 export function calculateDailyMetrics(params: {
   checkInAt: Date;
   checkOutAt: Date;
@@ -411,7 +434,7 @@ export class AttendanceService {
     const workDate = toWorkDate(new Date());
     const session = await this.prisma.attendanceSession.findUnique({
       where: { employeeId_workDate: { employeeId: user.employeeId, workDate } },
-      include: { policyVersion: true, breaks: true },
+      include: { policyVersion: true, breaks: true, employee: { include: { shiftSchedule: true } } },
     });
 
     if (!session || !session.checkInAt) {
@@ -459,6 +482,15 @@ export class AttendanceService {
         breaksPaid: session.policyVersion.breaksPaid,
         excludeIdleFromProductive: session.policyVersion.excludeIdleFromProductive,
       });
+
+      // Strict overtime rule: skipping tea/lunch breaks NEVER counts as overtime.
+      // Only early check-in or working late after office hours counts toward overtime/recovery.
+      metrics.overtimeMins = calculateOutsideShiftOvertimeMins(
+        session.checkInAt!,
+        now,
+        session.employee?.shiftSchedule?.officeStartTime || '10:30',
+        session.employee?.shiftSchedule?.officeEndTime || '18:00',
+      );
 
       const closed = await tx.attendanceSession.update({
         where: { id: session.id },
@@ -546,7 +578,7 @@ export class AttendanceService {
   ) {
     const session = await this.prisma.attendanceSession.findUnique({
       where: { id: sessionId },
-      include: { employee: true, policyVersion: true },
+      include: { employee: { include: { shiftSchedule: true } }, policyVersion: true },
     });
     if (!session) throw new NotFoundException('Attendance session not found');
     if (session.employeeId === user.employeeId && !user.isSuperAdmin) {
@@ -558,7 +590,7 @@ export class AttendanceService {
 
     let metricsUpdate = {};
     if (nextCheckIn && nextCheckOut) {
-      metricsUpdate = calculateDailyMetrics({
+      const m = calculateDailyMetrics({
         checkInAt: nextCheckIn,
         checkOutAt: nextCheckOut,
         totalBreakMins: session.totalBreakMins,
@@ -569,6 +601,13 @@ export class AttendanceService {
         breaksPaid: session.policyVersion.breaksPaid,
         excludeIdleFromProductive: session.policyVersion.excludeIdleFromProductive,
       });
+      m.overtimeMins = calculateOutsideShiftOvertimeMins(
+        nextCheckIn,
+        nextCheckOut,
+        session.employee?.shiftSchedule?.officeStartTime || '10:30',
+        session.employee?.shiftSchedule?.officeEndTime || '18:00',
+      );
+      metricsUpdate = m;
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
