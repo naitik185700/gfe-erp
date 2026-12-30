@@ -77,11 +77,21 @@ export default function DashboardPage() {
   const [error, setError] = useState('');
   const [detail, setDetail] = useState<DetailPayload | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [liveBreaks, setLiveBreaks] = useState<DetailPayload['rows']>([]);
 
-  useEffect(() => {
+  const loadDashboard = () => {
     apiFetch<OverviewData>('/dashboard/overview')
       .then(setData)
       .catch((err) => setError((err as Error).message));
+    apiFetch<DetailPayload>('/dashboard/details?type=onBreak')
+      .then((res) => setLiveBreaks(res.rows))
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadDashboard();
+    const timer = setInterval(loadDashboard, 15_000);
+    return () => clearInterval(timer);
   }, []);
 
   const openDetail = async (type: string) => {
@@ -170,6 +180,41 @@ export default function DashboardPage() {
             </button>
           );
         })}
+      </div>
+
+      {/* Live Employees On Break / Lunch Section */}
+      <div className="mt-6 gfe-card p-6">
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <Coffee className="h-4 w-4 text-amber-600" />
+            <h2 className="text-sm font-bold text-gfe-navy">
+              Live Breaks & Lunch ({liveBreaks.length})
+            </h2>
+          </div>
+          <Link href="/breaks" className="text-xs font-semibold text-blue-600 hover:underline">
+            Open Break Management →
+          </Link>
+        </div>
+        {liveBreaks.length === 0 ? (
+          <p className="text-xs text-slate-400 py-2">No employees are currently on break or lunch.</p>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {liveBreaks.map((b) => (
+              <div key={b.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-sm font-semibold text-slate-900">{b.name}</span>{' '}
+                  <span className="font-mono text-xs text-slate-400">({b.code})</span>
+                  <div className="text-xs text-slate-500">
+                    {b.department} • {b.extra}
+                  </div>
+                </div>
+                <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${BADGE_STYLE[b.badge] || 'bg-slate-100 text-slate-700'}`}>
+                  {BREAK_TYPE_LABEL[b.badge] || b.badge}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="mt-6 grid grid-cols-1 lg:grid-cols-2 gap-6">

@@ -13,19 +13,43 @@ interface ActiveBreaksData {
     type: string;
     source: string;
     startedAt: string;
+    reason?: string | null;
     employee: { employeeCode: string; fullName: string; department?: { name: string } };
   }>;
 }
+
+const BREAK_LABEL: Record<string, string> = {
+  SHORT_BREAK_1: 'Morning Break (15m)',
+  SHORT_BREAK_2: 'Afternoon Break (15m)',
+  LUNCH: 'Lunch Break (45m)',
+  MISCELLANEOUS: 'Washroom / Misc (7m)',
+  AUTO_DISCONNECT: 'GPS Off Auto Break',
+  EMERGENCY: 'Emergency Break',
+};
+
+const BREAK_BADGE: Record<string, string> = {
+  SHORT_BREAK_1: 'bg-amber-100 text-amber-800',
+  SHORT_BREAK_2: 'bg-orange-100 text-orange-800',
+  LUNCH: 'bg-blue-100 text-blue-800',
+  MISCELLANEOUS: 'bg-purple-100 text-purple-800',
+  AUTO_DISCONNECT: 'bg-rose-100 text-rose-800',
+  EMERGENCY: 'bg-slate-200 text-slate-800',
+};
 
 export default function BreaksPage() {
   const [data, setData] = useState<ActiveBreaksData | null>(null);
 
   useEffect(() => {
-    apiFetch<ActiveBreaksData>('/breaks/active').then(setData).catch(() => {});
+    const load = () => {
+      apiFetch<ActiveBreaksData>('/breaks/active').then(setData).catch(() => {});
+    };
+    load();
+    const timer = setInterval(load, 15_000);
+    return () => clearInterval(timer);
   }, []);
 
   return (
-    <ErpShell title="Break Management" subtitle="Live concurrency slots enforced via PostgreSQL serializable transactions">
+    <ErpShell title="Break Management" subtitle="Live breaks & lunch — auto-refreshes every 15 seconds">
       <div className="gfe-card p-5 mb-6">
         <h2 className="text-sm font-bold text-gfe-navy mb-2">GFE Daily Break Schedule (IST)</h2>
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs text-slate-700">
@@ -42,15 +66,15 @@ export default function BreaksPage() {
             <div className="text-slate-500 mt-0.5">Allowed at or after 3:00 PM IST (after lunch break).</div>
           </div>
           <div className="rounded-lg bg-amber-50 border border-amber-200 p-3">
-            <div className="font-semibold text-amber-900">Washroom / Misc — 7m + 1m grace</div>
-            <div className="text-amber-800 mt-0.5">Unlimited count. Wi-Fi disconnect allowed during all breaks. Deduction starts after 8 mins.</div>
+            <div className="font-semibold text-amber-900">Washroom / Misc — 7 mins</div>
+            <div className="text-amber-800 mt-0.5">Unlimited count. Deduction starts after limit exceeded.</div>
           </div>
         </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
         <div className="gfe-card p-5">
-          <div className="text-xs uppercase text-slate-500">Active Breaks</div>
+          <div className="text-xs uppercase text-slate-500">Active Breaks & Lunch</div>
           <div className="mt-2 text-2xl font-bold text-amber-600">{data?.activeCount ?? 0}</div>
         </div>
         <div className="gfe-card p-5">
@@ -68,24 +92,37 @@ export default function BreaksPage() {
           <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
             <tr>
               <th className="px-4 py-3">Employee</th>
-              <th className="px-4 py-3">Break Type</th>
-              <th className="px-4 py-3">Source</th>
-              <th className="px-4 py-3">Started At</th>
+              <th className="px-4 py-3">Department</th>
+              <th className="px-4 py-3">Break / Lunch Type</th>
+              <th className="px-4 py-3">Started (IST)</th>
+              <th className="px-4 py-3">Elapsed</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {(data?.items ?? []).map((b) => (
-              <tr key={b.id}>
-                <td className="px-4 py-3 font-medium">{b.employee.fullName} ({b.employee.employeeCode})</td>
-                <td className="px-4 py-3">{b.type}</td>
-                <td className="px-4 py-3 text-xs text-slate-500">{b.source}</td>
-                <td className="px-4 py-3 text-slate-600">{new Date(b.startedAt).toLocaleTimeString()}</td>
-              </tr>
-            ))}
+            {(data?.items ?? []).map((b) => {
+              const elapsed = Math.max(0, Math.round((Date.now() - new Date(b.startedAt).getTime()) / 60_000));
+              return (
+                <tr key={b.id} className="hover:bg-slate-50">
+                  <td className="px-4 py-3 font-medium">
+                    {b.employee.fullName} <span className="font-mono text-xs text-slate-400">({b.employee.employeeCode})</span>
+                  </td>
+                  <td className="px-4 py-3 text-xs text-slate-600">{b.employee.department?.name || 'Unassigned'}</td>
+                  <td className="px-4 py-3">
+                    <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${BREAK_BADGE[b.type] || 'bg-slate-100 text-slate-700'}`}>
+                      {BREAK_LABEL[b.type] || b.type}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-xs text-slate-600">
+                    {new Date(b.startedAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })}
+                  </td>
+                  <td className="px-4 py-3 text-xs font-semibold text-slate-800">{elapsed}m</td>
+                </tr>
+              );
+            })}
             {(!data || data.items.length === 0) && (
               <tr>
-                <td colSpan={4} className="px-4 py-8 text-center text-slate-400">
-                  No employees currently on break.
+                <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                  No employees currently on break or lunch.
                 </td>
               </tr>
             )}
