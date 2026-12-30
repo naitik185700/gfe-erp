@@ -29,6 +29,7 @@ export function LocationBreakWatcher({ user }: { user: CurrentUser | null }) {
       locationEnabled: boolean;
       latitude?: number;
       longitude?: number;
+      accuracy?: number;
     }) => {
       try {
         const res = await apiFetch<LocationStatusResponse>('/attendance/location-status', {
@@ -73,6 +74,7 @@ export function LocationBreakWatcher({ user }: { user: CurrentUser | null }) {
             locationEnabled: true,
             latitude: pos.coords.latitude,
             longitude: pos.coords.longitude,
+            accuracy: Math.round(pos.coords.accuracy || 0),
           });
         },
         (err) => {
@@ -87,6 +89,7 @@ export function LocationBreakWatcher({ user }: { user: CurrentUser | null }) {
                   locationEnabled: true,
                   latitude: pos.coords.latitude,
                   longitude: pos.coords.longitude,
+                  accuracy: Math.round(pos.coords.accuracy || 0),
                 });
               },
               (err2) => {

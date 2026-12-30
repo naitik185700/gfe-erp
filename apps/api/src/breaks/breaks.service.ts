@@ -288,7 +288,7 @@ export class BreaksService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  async endBreak(user: AuthenticatedUser, dto?: { latitude?: number; longitude?: number }) {
+  async endBreak(user: AuthenticatedUser, dto?: { latitude?: number; longitude?: number; accuracy?: number }) {
     if (!user.employeeId) throw new BadRequestException('Employee profile required');
 
     const active = await this.prisma.attendanceBreak.findFirst({
@@ -328,7 +328,8 @@ export class BreaksService implements OnModuleInit, OnModuleDestroy {
         }
         const distance = distanceMeters(dto.latitude, dto.longitude, office.latitude, office.longitude);
         const radius = office.geofenceRadiusMeters || 25;
-        if (distance > radius) {
+        const accuracyAllowance = Math.min(Math.max(0, Math.round(dto.accuracy ?? 0)), 40);
+        if (distance > radius + accuracyAllowance) {
           throw new BadRequestException(
             `You must be back inside the office radius (${radius}m) to end your break. Currently ${distance}m away.`,
           );

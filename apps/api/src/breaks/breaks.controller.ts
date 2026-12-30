@@ -16,6 +16,7 @@ class StartBreakDto {
 class EndBreakDto {
   @IsOptional() @IsNumber() latitude?: number;
   @IsOptional() @IsNumber() longitude?: number;
+  @IsOptional() @IsNumber() accuracy?: number;
 }
 
 @ApiTags('Break Management')

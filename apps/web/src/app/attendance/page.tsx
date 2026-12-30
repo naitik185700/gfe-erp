@@ -204,18 +204,28 @@ export default function AttendancePage() {
     reader.readAsDataURL(file);
   };
 
-  const getGpsCoords = (): Promise<{ latitude?: number; longitude?: number }> =>
+  const getGpsCoords = (): Promise<{ latitude?: number; longitude?: number; accuracy?: number }> =>
     new Promise((resolve) => {
       if (typeof window === 'undefined' || !navigator.geolocation) {
         resolve({});
         return;
       }
       navigator.geolocation.getCurrentPosition(
-        (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+        (pos) =>
+          resolve({
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+            accuracy: Math.round(pos.coords.accuracy || 0),
+          }),
         () => {
           // Indoor phones often time out on high-accuracy GPS — fall back to Wi-Fi/cell location
           navigator.geolocation.getCurrentPosition(
-            (pos2) => resolve({ latitude: pos2.coords.latitude, longitude: pos2.coords.longitude }),
+            (pos2) =>
+              resolve({
+                latitude: pos2.coords.latitude,
+                longitude: pos2.coords.longitude,
+                accuracy: Math.round(pos2.coords.accuracy || 0),
+              }),
             () => resolve({}),
             { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 },
           );

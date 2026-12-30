@@ -128,6 +128,7 @@ export class AttendanceService {
       imageMimeType?: string;
       latitude?: number;
       longitude?: number;
+      accuracy?: number;
       clientIp: string;
     },
   ) {
@@ -194,7 +195,8 @@ export class AttendanceService {
           targetOffice!.longitude!,
         );
         const radius = targetOffice!.geofenceRadiusMeters || 25;
-        if (dist > radius) {
+        const accuracyAllowance = Math.min(Math.max(0, Math.round(dto.accuracy ?? 0)), 40);
+        if (dist > radius + accuracyAllowance) {
           throw new ForbiddenException(
             `Outside office location (${dist}m away; max ${radius}m allowed). Please check in from inside the office or apply for WFH.`,
           );
@@ -866,7 +868,7 @@ export class AttendanceService {
    */
   async reportLocationStatus(
     user: AuthenticatedUser,
-    dto: { locationEnabled: boolean; latitude?: number; longitude?: number },
+    dto: { locationEnabled: boolean; latitude?: number; longitude?: number; accuracy?: number },
   ) {
     if (!user.employeeId || isUserExemptFromRestrictions(user)) {
       return { status: 'EXEMPT', autoBreakActive: false };
@@ -907,7 +909,8 @@ export class AttendanceService {
     ) {
       distance = distanceMeters(dto.latitude, dto.longitude, office.latitude, office.longitude);
       const radius = office.geofenceRadiusMeters || 25;
-      isInsideOffice = distance <= radius;
+      const accuracyAllowance = Math.min(Math.max(0, Math.round(dto.accuracy ?? 0)), 40);
+      isInsideOffice = distance <= radius + accuracyAllowance;
     }
 
     const activeBreak = session.breaks[0];
@@ -1014,10 +1017,16 @@ export class AttendanceService {
       };
     }
 
+    const currentRadius = office?.geofenceRadiusMeters || 25;
     return {
       status: isInsideOffice ? 'LOCATION_OK' : 'STILL_OUTSIDE',
       autoBreakActive: Boolean(activeBreak && activeBreak.type === BreakType.AUTO_DISCONNECT),
       distance,
+      reason:
+        activeBreak?.type === BreakType.AUTO_DISCONNECT
+          ? activeBreak.reason ||
+            (distance !== null ? `Outside office GPS radius (${distance}m away, allowed ${currentRadius}m)` : undefined)
+          : undefined,
     };
   }
 

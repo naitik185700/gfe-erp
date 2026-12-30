@@ -14,12 +14,14 @@ class CheckInDto {
   @IsOptional() @IsString() imageMimeType?: string;
   @IsOptional() @IsNumber() latitude?: number;
   @IsOptional() @IsNumber() longitude?: number;
+  @IsOptional() @IsNumber() accuracy?: number;
 }
 
 class LocationStatusDto {
   @IsBoolean() locationEnabled: boolean;
   @IsOptional() @IsNumber() latitude?: number;
   @IsOptional() @IsNumber() longitude?: number;
+  @IsOptional() @IsNumber() accuracy?: number;
 }
 
 class CorrectAttendanceDto {
