@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { BreakType } from '@prisma/client';
-import { IsBoolean, IsEnum, IsOptional, IsString } from 'class-validator';
+import { IsBoolean, IsEnum, IsNumber, IsOptional, IsString } from 'class-validator';
 import { BreaksService } from './breaks.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PermissionsGuard } from '../rbac/permissions.guard';
@@ -11,6 +11,11 @@ class StartBreakDto {
   @IsEnum(BreakType) type: BreakType;
   @IsOptional() @IsString() reason?: string;
   @IsOptional() @IsBoolean() isEmergencyOverride?: boolean;
+}
+
+class EndBreakDto {
+  @IsOptional() @IsNumber() latitude?: number;
+  @IsOptional() @IsNumber() longitude?: number;
 }
 
 @ApiTags('Break Management')
@@ -28,8 +33,8 @@ export class BreaksController {
 
   @Post('end')
   @RequirePermissions('breaks.take')
-  end(@CurrentUser() user: AuthenticatedUser) {
-    return this.service.endBreak(user);
+  end(@CurrentUser() user: AuthenticatedUser, @Body() dto: EndBreakDto) {
+    return this.service.endBreak(user, dto);
   }
 
   @Get('active')

@@ -247,11 +247,12 @@ export default function AttendancePage() {
     setError('');
     setMsg('');
     try {
+      const payload = action === 'start' ? { type } : await getGpsCoords();
       const res = await apiFetch<{ excessMins?: number; salaryDeductionTriggered?: boolean; durationMins?: number }>(
         `/breaks/${action}`,
         {
           method: 'POST',
-          body: action === 'start' ? JSON.stringify({ type }) : undefined,
+          body: JSON.stringify(payload),
         },
       );
       if (action === 'end' && res?.salaryDeductionTriggered) {

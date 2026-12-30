@@ -4,7 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RbacResolverService } from '../rbac/rbac-resolver.service';
 import { AuthenticatedUser } from '../rbac/permissions.decorator';
-import { isUserExemptFromRestrictions, toWorkDate } from '../attendance/attendance.service';
+import { distanceMeters, isUserExemptFromRestrictions, toWorkDate } from '../attendance/attendance.service';
 
 @Injectable()
 export class BreaksService {
@@ -108,10 +108,6 @@ export class BreaksService {
             if (alreadyTaken) {
               throw new BadRequestException('Afternoon break (15 mins) has already been taken today.');
             }
-            const lunchTaken = session.breaks.some((b) => b.type === BreakType.LUNCH);
-            if (!lunchTaken) {
-              throw new BadRequestException('Afternoon break is only allowed after taking the lunch break.');
-            }
             const afternoonStartMins = 15 * 60; // 3:00 PM IST
             if (istMins < afternoonStartMins) {
               throw new BadRequestException(
@@ -189,12 +185,18 @@ export class BreaksService {
     );
   }
 
-  async endBreak(user: AuthenticatedUser) {
+  async endBreak(user: AuthenticatedUser, dto?: { latitude?: number; longitude?: number }) {
     if (!user.employeeId) throw new BadRequestException('Employee profile required');
 
     const active = await this.prisma.attendanceBreak.findFirst({
       where: { employeeId: user.employeeId, isActive: true },
-      include: { session: true },
+      include: {
+        session: {
+          include: {
+            employee: { include: { office: true } },
+          },
+        },
+      },
     });
     if (!active) throw new NotFoundException('No active break found');
 
@@ -202,6 +204,34 @@ export class BreaksService {
     const durationMins = Math.max(0, Math.round((now.getTime() - active.startedAt.getTime()) / 60_000));
     const returnState = active.session.wfhApplicationId ? AttendanceState.WFH : AttendanceState.WORKING;
     const isBreakExempt = isUserExemptFromRestrictions(user);
+
+    // Require returning inside the office GPS geofence radius to end any break
+    // (exempt for Super Admin, EXEMPT_USER_EMAILS allowlist, and approved WFH sessions)
+    if (!isBreakExempt && !active.session.wfhApplicationId) {
+      const office =
+        active.session.employee.office ??
+        (await this.prisma.office.findFirst({ where: { isActive: true } }));
+
+      if (
+        office?.latitude !== null &&
+        office?.latitude !== undefined &&
+        office?.longitude !== null &&
+        office?.longitude !== undefined
+      ) {
+        if (dto?.latitude === undefined || dto?.longitude === undefined) {
+          throw new BadRequestException(
+            'GPS location is required to end your break. Please turn on location services inside the office radius and try again.',
+          );
+        }
+        const distance = distanceMeters(dto.latitude, dto.longitude, office.latitude, office.longitude);
+        const radius = office.geofenceRadiusMeters || 25;
+        if (distance > radius) {
+          throw new BadRequestException(
+            `You must be back inside the office radius (${radius}m) to end your break. Currently ${distance}m away.`,
+          );
+        }
+      }
+    }
 
     // Miscellaneous / Washroom break: 7 mins allowed + 1 min grace (8 mins total).
     // After minute 8, excess minutes count toward attendance deficit & salary deduction.
