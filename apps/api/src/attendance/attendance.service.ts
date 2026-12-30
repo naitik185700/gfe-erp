@@ -735,13 +735,16 @@ export class AttendanceService {
     const completionPercent =
       totalDeficitMins === 0 ? 100 : Math.min(100, Math.round((recoveredMins / totalDeficitMins) * 100));
 
-    // Calculate day-by-day overtime target across remaining Mon–Sat working days in the month (starting today or 20th)
+    // hr@guardianfinancialexperts.com works Monday–Friday only; all other employees work Monday–Saturday.
+    const isMonFriOnly = user.email.trim().toLowerCase() === 'hr@guardianfinancialexperts.com';
     const lastDayOfMonth = new Date(istNow.getFullYear(), istNow.getMonth() + 1, 0).getDate();
     const startPlanDay = Math.max(currentDayIst, 20);
     let remainingWorkingDays = 0;
     for (let d = startPlanDay; d <= lastDayOfMonth; d++) {
       const dow = new Date(istNow.getFullYear(), istNow.getMonth(), d).getDay();
-      if (dow !== 0) remainingWorkingDays += 1; // Mon–Sat working days (exclude Sundays)
+      if (dow === 0) continue; // Sunday off for everyone
+      if (isMonFriOnly && dow === 6) continue; // Saturday off for HR
+      remainingWorkingDays += 1;
     }
     remainingWorkingDays = Math.max(1, remainingWorkingDays);
     const dailyOvertimeTargetMins =

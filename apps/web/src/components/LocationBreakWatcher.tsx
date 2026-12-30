@@ -44,13 +44,17 @@ export function LocationBreakWatcher({ user }: { user: CurrentUser | null }) {
           setAlertText(null);
           return;
         }
+        const istDay = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' })).getDate();
+        const isHr = Boolean(user.isSuperAdmin || user.roles.some((r) => ['SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'].includes(r.code)));
+        const canSeeGpsDetails = isHr || istDay >= 20;
+
         if (res.autoBreakActive) {
           setAlertText(
-            `GPS Location OFF / Outside Office — Auto break started. Turn Location ON inside the office immediately.`,
+            `Please keep GPS Location ON inside the office.`,
           );
-        } else if (res.status === 'AUTO_BREAK_ENDED' && res.salaryDeductionTriggered) {
+        } else if (res.status === 'AUTO_BREAK_ENDED' && res.salaryDeductionTriggered && canSeeGpsDetails) {
           setAlertText(
-            `GPS restored. Auto break exceeded allowed time by ${res.excessMins}m — recorded for HR review.`,
+            `GPS restored. Disconnected break exceeded allowed time by ${res.excessMins}m.`,
           );
         } else {
           setAlertText(null);

@@ -39,13 +39,13 @@ export class BreaksController {
 
   @Get('active')
   @RequirePermissions('breaks.read')
-  active() {
-    return this.service.getActiveBreaks();
+  active(@CurrentUser() user: AuthenticatedUser) {
+    return this.service.getActiveBreaks(user);
   }
 
   @Get('today')
   @RequirePermissions('breaks.read')
-  todayHistory() {
-    return this.service.getTodayHistory();
+  todayHistory(@CurrentUser() user: AuthenticatedUser) {
+    return this.service.getTodayHistory(user);
   }
 }

@@ -175,6 +175,7 @@ export class DashboardController {
     }
 
     if (type === 'onBreak') {
+      const canViewNames = isHrOrSuperAdmin(user);
       const items = await this.prisma.attendanceBreak.findMany({
         where: { isActive: true },
         orderBy: { startedAt: 'asc' },
@@ -188,9 +189,18 @@ export class DashboardController {
           },
         },
       });
+      if (!canViewNames) {
+        return {
+          type,
+          title: `${items.length} Employee(s) Currently On Break / Lunch (names visible to HR & Super Admin only)`,
+          activeCount: items.length,
+          rows: [],
+        };
+      }
       return {
         type,
         title: 'Employees Currently On Break / Lunch',
+        activeCount: items.length,
         rows: items.map((b) => ({
           id: b.id,
           code: b.employee.employeeCode,

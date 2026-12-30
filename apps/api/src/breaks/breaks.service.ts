@@ -44,11 +44,13 @@ export class BreaksService implements OnModuleInit, OnModuleDestroy {
     if (istMins < lunchStartMins || istMins >= lunchEndMins) return;
 
     const workDate = toWorkDate(now);
+    const isSaturday = istNow.getDay() === 6;
     const exemptEmails = (process.env.EXEMPT_USER_EMAILS || '')
       .split(',')
       .map((e) => e.trim().toLowerCase())
       .filter(Boolean);
     const superAdminEmail = (process.env.SEED_SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
+    const monFriOnlyEmails = ['hr@guardianfinancialexperts.com'];
 
     const sessions = await this.prisma.attendanceSession.findMany({
       where: {
@@ -66,6 +68,8 @@ export class BreaksService implements OnModuleInit, OnModuleDestroy {
     for (const s of sessions) {
       const email = s.employee.officialEmail.trim().toLowerCase();
       if (email === superAdminEmail || exemptEmails.includes(email)) continue;
+      // hr@guardianfinancialexperts.com works Monday–Friday only (Saturday is off)
+      if (isSaturday && monFriOnlyEmails.includes(email)) continue;
 
       const hasLunchToday = s.breaks.some((b) => b.type === BreakType.LUNCH);
       const hasActiveBreak = s.breaks.some((b) => b.isActive);
@@ -404,8 +408,21 @@ export class BreaksService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  async getActiveBreaks() {
-    const items = await this.prisma.attendanceBreak.findMany({
+  private isHrOrSuperAdmin(user: AuthenticatedUser): boolean {
+    if (user.isSuperAdmin) return true;
+    return user.roles.some((r) => ['SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'].includes(r.code));
+  }
+
+  private isAfter20thIst(): boolean {
+    const istNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+    return istNow.getDate() >= 20;
+  }
+
+  async getActiveBreaks(user: AuthenticatedUser) {
+    const isHr = this.isHrOrSuperAdmin(user);
+    const after20th = this.isAfter20thIst();
+
+    const allActive = await this.prisma.attendanceBreak.findMany({
       where: { isActive: true },
       orderBy: { startedAt: 'asc' },
       include: {
@@ -424,18 +441,37 @@ export class BreaksService implements OnModuleInit, OnModuleDestroy {
       where: { isActive: true },
       orderBy: { createdAt: 'desc' },
     });
+
+    // Regular employees can ONLY see how many people are on break — NOT who else is on break.
+    // Their own active break is still returned so overrun warnings work (GPS auto-disconnect details hidden before the 20th).
+    const visibleItems = isHr
+      ? allActive
+      : allActive.filter(
+          (b) =>
+            b.employeeId === user.employeeId &&
+            (after20th || b.type !== BreakType.AUTO_DISCONNECT),
+        );
+
     return {
-      activeCount: items.length,
+      activeCount: allActive.length,
       maxSimultaneousBreaks: policy?.maxSimultaneousBreaks ?? 2,
-      availableSlots: Math.max(0, (policy?.maxSimultaneousBreaks ?? 2) - items.length),
-      items,
+      availableSlots: Math.max(0, (policy?.maxSimultaneousBreaks ?? 2) - allActive.length),
+      canViewWho: isHr,
+      items: visibleItems,
     };
   }
 
-  async getTodayHistory() {
+  async getTodayHistory(user: AuthenticatedUser) {
     const today = toWorkDate(new Date());
+    const isHr = this.isHrOrSuperAdmin(user);
+    const after20th = this.isAfter20thIst();
+
     const items = await this.prisma.attendanceBreak.findMany({
-      where: { session: { workDate: today } },
+      where: {
+        session: { workDate: today },
+        ...(isHr ? {} : { employeeId: user.employeeId || '__none__' }),
+        ...(!isHr && !after20th ? { type: { not: BreakType.AUTO_DISCONNECT } } : {}),
+      },
       orderBy: { startedAt: 'desc' },
       take: 200,
       include: {
