@@ -52,7 +52,7 @@ export default function NetworkPage() {
           nextGeo[n.office.id] = {
             lat: n.office.latitude !== null && n.office.latitude !== undefined ? String(n.office.latitude) : '',
             lng: n.office.longitude !== null && n.office.longitude !== undefined ? String(n.office.longitude) : '',
-            radius: String(n.office.geofenceRadiusMeters ?? 50),
+            radius: String(n.office.geofenceRadiusMeters ?? 10),
             enabled: Boolean(n.office.requireGeofence),
           };
         });
@@ -106,7 +106,7 @@ export default function NetworkPage() {
         body: JSON.stringify({
           latitude,
           longitude,
-          geofenceRadiusMeters: Number.isFinite(geofenceRadiusMeters) ? geofenceRadiusMeters : 50,
+          geofenceRadiusMeters: Number.isFinite(geofenceRadiusMeters) ? geofenceRadiusMeters : 10,
           requireGeofence: g.enabled,
         }),
       });
