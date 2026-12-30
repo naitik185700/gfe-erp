@@ -141,7 +141,8 @@ export class AttendanceService {
       },
     });
 
-    // GPS-only Office Geofencing (IP verification removed; exempt for Super Admin & EXEMPT_USER_EMAILS)
+    // Primary: Office GPS Geofence (25m default). Fallback: Office Allowed IP if GPS is missing/outside.
+    // Exempt for Super Admin & EXEMPT_USER_EMAILS allowlist.
     const targetOffice =
       employee.office ??
       (await this.prisma.office.findFirst({
@@ -149,30 +150,45 @@ export class AttendanceService {
         include: { networks: { where: { isActive: true } } },
       }));
 
-    const geofenceActive = Boolean(
+    const networks = targetOffice?.networks?.length
+      ? targetOffice.networks
+      : await this.prisma.officeNetwork.findMany({ where: { isActive: true } });
+
+    const geofenceConfigured = Boolean(
       targetOffice?.latitude !== null &&
         targetOffice?.latitude !== undefined &&
         targetOffice?.longitude !== null &&
         targetOffice?.longitude !== undefined,
     );
 
-    if (!isExempt && !approvedWfh && geofenceActive) {
-      if (dto.latitude === undefined || dto.longitude === undefined) {
-        throw new ForbiddenException(
-          'Office GPS location is required to check in. Please allow Location access in your browser/phone and try again.',
+    if (!isExempt && !approvedWfh) {
+      let passedGps = false;
+      let gpsReason = 'GPS location unavailable';
+
+      if (geofenceConfigured && dto.latitude !== undefined && dto.longitude !== undefined) {
+        const dist = distanceMeters(
+          dto.latitude,
+          dto.longitude,
+          targetOffice!.latitude!,
+          targetOffice!.longitude!,
         );
+        const radius = targetOffice!.geofenceRadiusMeters || 25;
+        if (dist <= radius) {
+          passedGps = true;
+        } else {
+          gpsReason = `${dist}m away (max ${radius}m)`;
+        }
       }
-      const dist = distanceMeters(
-        dto.latitude,
-        dto.longitude,
-        targetOffice!.latitude!,
-        targetOffice!.longitude!,
-      );
-      const radius = targetOffice!.geofenceRadiusMeters || 10;
-      if (dist > radius) {
-        throw new ForbiddenException(
-          `Outside office location (${dist}m away; max ${radius}m allowed). Please check in from inside the office or apply for WFH.`,
-        );
+
+      if (!passedGps) {
+        // Automatic fallback to office Wi-Fi / static IP check
+        const isOfficeIpAllowed = this.isIpAllowedForOffice(dto.clientIp, networks);
+        if (!isOfficeIpAllowed) {
+          const cleanIp = dto.clientIp.replace(/^::ffff:/, '');
+          throw new ForbiddenException(
+            `Outside office GPS (${gpsReason}) and not on authorized office IP (${cleanIp}). Check in from inside the office or apply for WFH.`,
+          );
+        }
       }
     }
 
