@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Coffee,
   Home,
+  RefreshCw,
   Users,
   Wallet,
   WifiOff,
@@ -140,6 +141,19 @@ export default function DashboardPage() {
           Live API notice: {error}.
         </div>
       )}
+
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="text-xs font-medium text-slate-500">
+          Auto-refreshes every 15s • Timezone: <strong className="text-slate-700">Asia/Kolkata (IST)</strong>
+        </div>
+        <button
+          type="button"
+          onClick={loadDashboard}
+          className="gfe-btn-secondary text-xs py-1.5 px-3"
+        >
+          <RefreshCw className="h-3.5 w-3.5" /> Refresh Now
+        </button>
+      </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {cards.map((card) => {

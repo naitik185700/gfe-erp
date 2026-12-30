@@ -513,6 +513,9 @@ export class PayrollService {
       include: { employee: true, payslip: true },
     });
     if (!entry) throw new NotFoundException('Payroll entry not found');
+    if (entry.payslip?.paymentStatus === 'PAID' && !user.isSuperAdmin) {
+      throw new ForbiddenException('Paid payslips cannot be modified except by Super Admin.');
+    }
 
     const basic = new Decimal(dto.basicAmount ?? entry.basicAmount.toString());
     const hra = new Decimal(dto.hraAmount ?? entry.hraAmount.toString());

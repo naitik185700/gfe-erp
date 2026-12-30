@@ -47,7 +47,7 @@ export const ADMIN_NAV_ITEMS = [
   { key: 'teams', label: 'Teams', href: '/teams', permission: 'teams.read' },
   { key: 'roles', label: 'Roles & Permissions', href: '/roles', permission: 'roles.read' },
   { key: 'attendance', label: 'Attendance', href: '/attendance', permission: 'attendance.read' },
-  { key: 'network', label: 'Network Attendance', href: '/network', permission: 'network.read' },
+  { key: 'network', label: 'Office GPS Location', href: '/network', permission: 'network.read' },
   { key: 'breaks', label: 'Break Management', href: '/breaks', permission: 'breaks.read' },
   { key: 'wfh', label: 'WFH Management', href: '/wfh', permission: 'wfh.read' },
   { key: 'leave', label: 'Leave Management', href: '/leave', permission: 'leave.read' },

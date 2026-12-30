@@ -37,4 +37,10 @@ export class BreaksController {
   active() {
     return this.service.getActiveBreaks();
   }
+
+  @Get('today')
+  @RequirePermissions('breaks.read')
+  todayHistory() {
+    return this.service.getTodayHistory();
+  }
 }

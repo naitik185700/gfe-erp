@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { AttendanceState, BreakSource, BreakType, ScopeType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { RbacResolverService } from '../rbac/rbac-resolver.service';
 import { AuthenticatedUser } from '../rbac/permissions.decorator';
 import { isUserExemptFromRestrictions, toWorkDate } from '../attendance/attendance.service';
 
@@ -10,6 +11,7 @@ export class BreaksService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly rbac: RbacResolverService,
   ) {}
 
   async startBreak(
@@ -47,6 +49,13 @@ export class BreaksService {
         }
 
         const policy = session.policyVersion;
+
+        // Security: only Super Admin or users with breaks.approve may use emergency break overrides
+        const canEmergencyOverride =
+          user.isSuperAdmin || this.rbac.hasPermission(user, 'breaks.approve');
+        if ((dto.isEmergencyOverride || dto.type === BreakType.EMERGENCY) && !canEmergencyOverride) {
+          throw new BadRequestException('Emergency break override requires HR/Admin approval permission.');
+        }
 
         // GFE Break Schedule Rules (exempt for Super Admin owner & EXEMPT_USER_EMAILS allowlist):
         // - Morning Break (SHORT_BREAK_1): after 90 mins from check-in, 15 mins max.
@@ -292,5 +301,25 @@ export class BreaksService {
       availableSlots: Math.max(0, (policy?.maxSimultaneousBreaks ?? 2) - items.length),
       items,
     };
+  }
+
+  async getTodayHistory() {
+    const today = toWorkDate(new Date());
+    const items = await this.prisma.attendanceBreak.findMany({
+      where: { session: { workDate: today } },
+      orderBy: { startedAt: 'desc' },
+      take: 200,
+      include: {
+        employee: {
+          select: {
+            id: true,
+            employeeCode: true,
+            fullName: true,
+            department: { select: { name: true } },
+          },
+        },
+      },
+    });
+    return items;
   }
 }

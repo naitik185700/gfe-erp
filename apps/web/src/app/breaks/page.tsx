@@ -38,10 +38,23 @@ const BREAK_BADGE: Record<string, string> = {
 
 export default function BreaksPage() {
   const [data, setData] = useState<ActiveBreaksData | null>(null);
+  const [history, setHistory] = useState<
+    Array<{
+      id: string;
+      type: string;
+      source: string;
+      startedAt: string;
+      endedAt?: string | null;
+      durationMins?: number | null;
+      isActive: boolean;
+      employee: { employeeCode: string; fullName: string; department?: { name: string } };
+    }>
+  >([]);
 
   useEffect(() => {
     const load = () => {
       apiFetch<ActiveBreaksData>('/breaks/active').then(setData).catch(() => {});
+      apiFetch<typeof history>('/breaks/today').then(setHistory).catch(() => {});
     };
     load();
     const timer = setInterval(load, 15_000);
@@ -123,6 +136,66 @@ export default function BreaksPage() {
               <tr>
                 <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
                   No employees currently on break or lunch.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Today's Completed & Active Break History */}
+      <div className="mt-6 gfe-card overflow-hidden">
+        <div className="border-b border-slate-200 bg-slate-50 px-4 py-3">
+          <h3 className="text-xs font-bold uppercase tracking-wide text-gfe-navy">
+            Today&apos;s Break &amp; Lunch Log ({history.length})
+          </h3>
+        </div>
+        <table className="w-full text-left text-sm">
+          <thead className="bg-slate-50/50 border-b border-slate-200 text-xs uppercase text-slate-500">
+            <tr>
+              <th className="px-4 py-2.5">Employee</th>
+              <th className="px-4 py-2.5">Type</th>
+              <th className="px-4 py-2.5">Started (IST)</th>
+              <th className="px-4 py-2.5">Ended (IST)</th>
+              <th className="px-4 py-2.5">Duration</th>
+              <th className="px-4 py-2.5">Status</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {history.map((h) => (
+              <tr key={h.id} className="hover:bg-slate-50">
+                <td className="px-4 py-2.5 font-medium">
+                  {h.employee.fullName} <span className="font-mono text-xs text-slate-400">({h.employee.employeeCode})</span>
+                </td>
+                <td className="px-4 py-2.5">
+                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${BREAK_BADGE[h.type] || 'bg-slate-100 text-slate-700'}`}>
+                    {BREAK_LABEL[h.type] || h.type}
+                  </span>
+                </td>
+                <td className="px-4 py-2.5 text-xs text-slate-600">
+                  {new Date(h.startedAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })}
+                </td>
+                <td className="px-4 py-2.5 text-xs text-slate-600">
+                  {h.endedAt
+                    ? new Date(h.endedAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })
+                    : '—'}
+                </td>
+                <td className="px-4 py-2.5 text-xs font-semibold text-slate-800">
+                  {h.durationMins !== null && h.durationMins !== undefined ? `${h.durationMins}m` : 'Active'}
+                </td>
+                <td className="px-4 py-2.5 text-xs">
+                  {h.isActive ? (
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 font-bold text-amber-800">ON BREAK</span>
+                  ) : (
+                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">COMPLETED</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+            {history.length === 0 && (
+              <tr>
+                <td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-400">
+                  No breaks recorded today yet.
                 </td>
               </tr>
             )}
