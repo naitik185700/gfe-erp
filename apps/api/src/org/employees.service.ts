@@ -174,9 +174,8 @@ export class EmployeesService {
             id: true,
             periodYear: true,
             periodMonth: true,
-            grossEarnings: true,
-            totalDeductions: true,
-            netPayable: true,
+            totalDeficitMins: true,
+            approvedOvertimeMins: true,
             status: true,
           },
         })
@@ -945,14 +944,9 @@ export class EmployeesService {
       taxInfoEncrypted?: string | null;
       monthlySalary?: unknown;
     },
-  >(emp: T, includeSensitive: boolean, includeSalary = false) {
-    const { bankDetailsEncrypted, taxInfoEncrypted, monthlySalary, ...rest } = emp;
-    const base = {
-      ...rest,
-      ...(includeSalary && monthlySalary !== undefined
-        ? { monthlySalary: monthlySalary !== null ? Number(monthlySalary) : null }
-        : {}),
-    };
+  >(emp: T, includeSensitive: boolean, _includeSalary = false) {
+    const { bankDetailsEncrypted, taxInfoEncrypted, monthlySalary: _hiddenSalary, ...rest } = emp;
+    const base = { ...rest };
     if (!includeSensitive) return base;
     return {
       ...base,

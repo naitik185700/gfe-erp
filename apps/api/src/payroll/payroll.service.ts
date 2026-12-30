@@ -674,7 +674,7 @@ export class PayrollService {
       orderBy: { createdAt: 'desc' },
       include: {
         employee: { select: { id: true, employeeCode: true, fullName: true } },
-        entry: { select: { id: true, periodYear: true, periodMonth: true, netPayable: true, status: true } },
+        entry: { select: { id: true, periodYear: true, periodMonth: true, totalDeficitMins: true, status: true } },
       },
     });
   }

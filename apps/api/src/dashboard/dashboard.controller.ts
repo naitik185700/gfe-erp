@@ -91,7 +91,6 @@ export class DashboardController {
       pendingLeaveApprovals: pendingLeaves,
       pendingPayrollApprovals: pendingPayroll,
       lateGraceAlertsCount,
-      monthlySalaryLiability: canViewHrAlerts ? (latestPayroll?.totalNet?.toString() ?? '0.00') : '0.00',
     };
   }
 
