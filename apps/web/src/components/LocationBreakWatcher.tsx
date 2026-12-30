@@ -35,7 +35,12 @@ export function LocationBreakWatcher({ user }: { user: CurrentUser | null }) {
           method: 'POST',
           body: JSON.stringify(payload),
         });
-        if (res.status === 'EXEMPT' || res.status === 'NOT_WORKING' || res.status === 'WFH_EXEMPT') {
+        if (
+          res.status === 'EXEMPT' ||
+          res.status === 'NOT_WORKING' ||
+          res.status === 'WFH_EXEMPT' ||
+          res.status === 'LUNCH_GPS_EXEMPT'
+        ) {
           setAlertText(null);
           return;
         }

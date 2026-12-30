@@ -843,6 +843,15 @@ export class AttendanceService {
     const activeBreak = session.breaks[0];
     const now = new Date();
 
+    // Employees may turn GPS/Location OFF ONLY during Lunch Time (1:00 PM – 1:45 PM IST).
+    const istNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+    const istMins = istNow.getHours() * 60 + istNow.getMinutes();
+    const isLunchWindow = istMins >= 13 * 60 && istMins < 13 * 60 + 45;
+
+    if (!isInsideOffice && isLunchWindow) {
+      return { status: 'LUNCH_GPS_EXEMPT', autoBreakActive: false };
+    }
+
     // Case 1: GPS turned OFF (or left office radius) while actively WORKING -> start AUTO_DISCONNECT break
     if (!isInsideOffice && session.state === AttendanceState.WORKING && !activeBreak) {
       const reason = !dto.locationEnabled

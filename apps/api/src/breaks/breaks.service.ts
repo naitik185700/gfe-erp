@@ -1,18 +1,117 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { AttendanceState, BreakSource, BreakType, ScopeType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RbacResolverService } from '../rbac/rbac-resolver.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { AuthenticatedUser } from '../rbac/permissions.decorator';
 import { distanceMeters, isUserExemptFromRestrictions, toWorkDate } from '../attendance/attendance.service';
 
 @Injectable()
-export class BreaksService {
+export class BreaksService implements OnModuleInit, OnModuleDestroy {
+  private autoLunchTimer: NodeJS.Timeout | null = null;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly rbac: RbacResolverService,
+    private readonly realtime: RealtimeGateway,
   ) {}
+
+  onModuleInit() {
+    // Check every 30s to automatically start Lunch Break at 1:00 PM IST for checked-in employees
+    this.autoLunchTimer = setInterval(() => {
+      void this.autoStartLunchBreaks().catch(() => {});
+    }, 30_000);
+  }
+
+  onModuleDestroy() {
+    if (this.autoLunchTimer) clearInterval(this.autoLunchTimer);
+  }
+
+  /**
+   * Automatically starts Lunch Break (45m) between 1:00 PM and 1:45 PM IST for all checked-in
+   * non-exempt, non-WFH employees who are WORKING and haven't taken lunch today.
+   * Employees must end their own lunch break inside the office GPS radius; exceeding 45m starts deduction.
+   */
+  async autoStartLunchBreaks() {
+    const now = new Date();
+    const istNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+    const istMins = istNow.getHours() * 60 + istNow.getMinutes();
+    const lunchStartMins = 13 * 60; // 1:00 PM IST
+    const lunchEndMins = 13 * 60 + 45; // 1:45 PM IST
+
+    if (istMins < lunchStartMins || istMins >= lunchEndMins) return;
+
+    const workDate = toWorkDate(now);
+    const exemptEmails = (process.env.EXEMPT_USER_EMAILS || '')
+      .split(',')
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean);
+    const superAdminEmail = (process.env.SEED_SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
+
+    const sessions = await this.prisma.attendanceSession.findMany({
+      where: {
+        workDate,
+        state: AttendanceState.WORKING,
+        wfhApplicationId: null,
+        checkInAt: { not: null },
+      },
+      include: {
+        employee: { select: { id: true, fullName: true, officialEmail: true, userId: true } },
+        breaks: { select: { id: true, type: true, isActive: true } },
+      },
+    });
+
+    for (const s of sessions) {
+      const email = s.employee.officialEmail.trim().toLowerCase();
+      if (email === superAdminEmail || exemptEmails.includes(email)) continue;
+
+      const hasLunchToday = s.breaks.some((b) => b.type === BreakType.LUNCH);
+      const hasActiveBreak = s.breaks.some((b) => b.isActive);
+      if (hasLunchToday || hasActiveBreak) continue;
+
+      try {
+        const brk = await this.prisma.$transaction(async (tx) => {
+          const created = await tx.attendanceBreak.create({
+            data: {
+              sessionId: s.id,
+              employeeId: s.employeeId,
+              type: BreakType.LUNCH,
+              source: BreakSource.ADMIN_OVERRIDE,
+              startedAt: now,
+              reason: 'Auto-started at 1:00 PM IST Lunch Time',
+              isActive: true,
+            },
+          });
+          await tx.attendanceSession.update({
+            where: { id: s.id },
+            data: { state: AttendanceState.ON_LUNCH },
+          });
+          await tx.attendanceEvent.create({
+            data: {
+              sessionId: s.id,
+              fromState: s.state,
+              toState: AttendanceState.ON_LUNCH,
+              eventType: 'LUNCH_AUTO_STARTED',
+              source: 'SYSTEM',
+              metadata: { autoStartedAt: now.toISOString(), limitMins: 45 },
+            },
+          });
+          return created;
+        });
+
+        this.realtime.broadcast('attendance:lunch-auto-started', {
+          employeeId: s.employeeId,
+          fullName: s.employee.fullName,
+          breakId: brk.id,
+          startedAt: now.toISOString(),
+        });
+      } catch {
+        // Ignore race condition if employee manually started break concurrently
+      }
+    }
+  }
 
   async startBreak(
     user: AuthenticatedUser,
