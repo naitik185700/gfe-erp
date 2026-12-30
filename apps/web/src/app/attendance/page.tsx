@@ -235,7 +235,7 @@ export default function AttendancePage() {
       );
       if (action === 'end' && res?.salaryDeductionTriggered) {
         setError(
-          `Break ended (${res.durationMins ?? 0}m). Exceeded allowed limit by ${res.excessMins}m — added to attendance deficit for salary deduction.`,
+          `Break ended (${res.durationMins ?? 0}m). Limit exceeded by ${res.excessMins}m — recorded for HR review.`,
         );
       } else {
         setMsg(action === 'start' ? 'Break started. Wi-Fi disconnect is permitted during your break.' : 'Break ended.');

@@ -82,13 +82,13 @@ export class PayrollController {
   }
 
   @Get('payslips')
-  @RequirePermissions('payslips.read_own')
+  @RequirePermissions('payslips.read_all')
   listPayslips(@CurrentUser() user: AuthenticatedUser) {
     return this.service.listPayslips(user);
   }
 
   @Get('payslips/:id/pdf')
-  @RequirePermissions('payslips.read_own')
+  @RequirePermissions('payslips.read_all')
   async downloadPdf(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id') id: string,

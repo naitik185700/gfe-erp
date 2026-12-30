@@ -54,7 +54,7 @@ export const ADMIN_NAV_ITEMS = [
   { key: 'leave', label: 'Leave Management', href: '/leave', permission: 'leave.read' },
   { key: 'activity', label: 'Activity Monitoring', href: '/activity', permission: 'activity.read' },
   { key: 'payroll', label: 'Payroll', href: '/payroll', permission: 'payroll.read' },
-  { key: 'payslips', label: 'Payslips', href: '/payslips', permission: 'payslips.read_own' },
+  { key: 'payslips', label: 'Payslips', href: '/payslips', permission: 'payslips.read_all' },
   { key: 'performance', label: 'Performance', href: '/performance', permission: 'performance.read' },
   { key: 'reports', label: 'Reports', href: '/reports', permission: 'reports.read' },
   { key: 'office-settings', label: 'Office Settings', href: '/settings/office', permission: 'settings.manage' },

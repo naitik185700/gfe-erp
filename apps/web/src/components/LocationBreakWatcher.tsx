@@ -41,11 +41,11 @@ export function LocationBreakWatcher({ user }: { user: CurrentUser | null }) {
         }
         if (res.autoBreakActive) {
           setAlertText(
-            `GPS Location OFF / Outside Office — Auto break started. Turn Location ON inside the office immediately (deduction starts after 8 minutes).`,
+            `GPS Location OFF / Outside Office — Auto break started. Turn Location ON inside the office immediately.`,
           );
         } else if (res.status === 'AUTO_BREAK_ENDED' && res.salaryDeductionTriggered) {
           setAlertText(
-            `GPS restored. Auto break exceeded 8 mins by ${res.excessMins}m — added to attendance deficit for salary deduction.`,
+            `GPS restored. Auto break exceeded allowed time by ${res.excessMins}m — recorded for HR review.`,
           );
         } else {
           setAlertText(null);

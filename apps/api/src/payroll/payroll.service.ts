@@ -409,10 +409,14 @@ export class PayrollService {
   }
 
   async listPayslips(user: AuthenticatedUser) {
-    const canReadAll = user.isSuperAdmin || Boolean(user.permissions['payslips.read_all']?.scopes.length);
-    const where = canReadAll ? {} : { employeeId: user.employeeId ?? '__none__' };
+    const canReadAll =
+      user.isSuperAdmin ||
+      Boolean(user.permissions['payslips.read_all']?.scopes.length) ||
+      user.roles.some((r) => ['SUPER_ADMIN', 'HR_MANAGER', 'PAYROLL_MANAGER'].includes(r.code));
+    if (!canReadAll) {
+      throw new ForbiddenException('Salary, deductions, and payslips are strictly restricted to HR & Super Admin.');
+    }
     return this.prisma.payslip.findMany({
-      where,
       orderBy: [{ periodYear: 'desc' }, { periodMonth: 'desc' }],
       include: {
         employee: {
@@ -438,9 +442,12 @@ export class PayrollService {
     });
     if (!payslip) throw new NotFoundException('Payslip not found');
 
-    const canReadAll = user.isSuperAdmin || Boolean(user.permissions['payslips.read_all']?.scopes.length);
-    if (!canReadAll && payslip.employeeId !== user.employeeId) {
-      throw new ForbiddenException('Not authorized to view this payslip');
+    const canReadAll =
+      user.isSuperAdmin ||
+      Boolean(user.permissions['payslips.read_all']?.scopes.length) ||
+      user.roles.some((r) => ['SUPER_ADMIN', 'HR_MANAGER', 'PAYROLL_MANAGER'].includes(r.code));
+    if (!canReadAll) {
+      throw new ForbiddenException('Salary, deductions, and payslips are strictly restricted to HR & Super Admin.');
     }
 
     const doc = new PDFDocument({ margin: 50 });
@@ -600,18 +607,6 @@ export class PayrollService {
         },
         tx,
       );
-
-      if (entry.employee.userId) {
-        await tx.notification.create({
-          data: {
-            userId: entry.employee.userId,
-            title: 'Payslip Updated',
-            message: `Your payslip for ${entry.periodYear}-${String(entry.periodMonth).padStart(2, '0')} was updated: ${dto.reason.trim()}`,
-            type: 'INFO',
-            link: '/payslips',
-          },
-        });
-      }
 
       return nextEntry;
     });

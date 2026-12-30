@@ -93,7 +93,6 @@ async function main() {
         { code: 'breaks.take', scope: ScopeType.SELF },
         { code: 'wfh.apply', scope: ScopeType.SELF },
         { code: 'leave.apply', scope: ScopeType.SELF },
-        { code: 'payslips.read_own', scope: ScopeType.SELF },
       ],
     },
     {
@@ -114,7 +113,6 @@ async function main() {
         { code: 'breaks.take', scope: ScopeType.SELF },
         { code: 'wfh.apply', scope: ScopeType.SELF },
         { code: 'leave.apply', scope: ScopeType.SELF },
-        { code: 'payslips.read_own', scope: ScopeType.SELF },
       ],
     },
     {
@@ -162,7 +160,7 @@ async function main() {
       permissions: [
         'dashboard.read', 'attendance.read', 'attendance.checkin',
         'breaks.read', 'breaks.take', 'wfh.read', 'wfh.apply',
-        'leave.read', 'leave.apply', 'payslips.read_own',
+        'leave.read', 'leave.apply',
       ].map((code) => ({ code, scope: ScopeType.SELF })),
     },
   ];
