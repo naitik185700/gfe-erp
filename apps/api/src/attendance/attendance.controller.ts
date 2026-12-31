@@ -64,6 +64,12 @@ export class AttendanceController {
     return this.service.getMyRecoverySummary(user);
   }
 
+  @Get('my-workspace')
+  @RequirePermissions('attendance.read')
+  myWorkspace(@CurrentUser() user: AuthenticatedUser) {
+    return this.service.getMyWorkspace(user);
+  }
+
   @Get('sessions')
   @RequirePermissions('attendance.read')
   findSessions(

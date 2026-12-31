@@ -668,6 +668,178 @@ export class AttendanceService {
     return updated;
   }
 
+  async getMyWorkspace(user: AuthenticatedUser) {
+    const now = new Date();
+    const istNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+    const workDate = toWorkDate(now);
+    const monthStart = new Date(Date.UTC(istNow.getFullYear(), istNow.getMonth(), 1));
+    const monthEnd = new Date(Date.UTC(istNow.getFullYear(), istNow.getMonth() + 1, 1));
+    const isHr =
+      user.isSuperAdmin ||
+      user.roles.some((r) => ['SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'].includes(r.code));
+    const after20th = istNow.getDate() >= 20;
+
+    const notifications = await this.prisma.notification.findMany({
+      where: { userId: user.id },
+      orderBy: { createdAt: 'desc' },
+      take: 5,
+      select: { id: true, title: true, message: true, type: true, isRead: true, createdAt: true, link: true },
+    });
+
+    if (!user.employeeId) {
+      return {
+        serverNow: now.toISOString(),
+        hasEmployeeProfile: false,
+        notifications,
+      };
+    }
+
+    const [employee, todaySession, monthSessions, recentLeaves, recentWfh] = await Promise.all([
+      this.prisma.employee.findUnique({
+        where: { id: user.employeeId },
+        select: {
+          fullName: true,
+          employeeCode: true,
+          designation: true,
+          shiftSchedule: { select: { officeStartTime: true, officeEndTime: true, name: true } },
+        },
+      }),
+      this.prisma.attendanceSession.findUnique({
+        where: { employeeId_workDate: { employeeId: user.employeeId, workDate } },
+        include: {
+          breaks: {
+            orderBy: { startedAt: 'asc' },
+            select: { id: true, type: true, startedAt: true, endedAt: true, durationMins: true, isActive: true },
+          },
+        },
+      }),
+      this.prisma.attendanceSession.findMany({
+        where: { employeeId: user.employeeId, workDate: { gte: monthStart, lt: monthEnd } },
+        select: { state: true, isHalfDay: true, usedRelaxation: true, productiveMins: true, deficitMins: true, overtimeMins: true },
+      }),
+      this.prisma.leaveApplication.findMany({
+        where: { employeeId: user.employeeId },
+        orderBy: { createdAt: 'desc' },
+        take: 3,
+        select: { id: true, startDate: true, endDate: true, status: true, leaveType: { select: { name: true } } },
+      }),
+      this.prisma.wFHApplication.findMany({
+        where: { employeeId: user.employeeId },
+        orderBy: { createdAt: 'desc' },
+        take: 3,
+        select: { id: true, wfhDate: true, status: true, reason: true },
+      }),
+    ]);
+
+    const shiftStart = employee?.shiftSchedule?.officeStartTime || '10:30';
+    const shiftEnd = employee?.shiftSchedule?.officeEndTime || '18:00';
+    const breakLimits: Record<string, number> = {
+      SHORT_BREAK_1: 15,
+      SHORT_BREAK_2: 15,
+      LUNCH: 45,
+      MISCELLANEOUS: 7,
+      AUTO_DISCONNECT: 8,
+    };
+
+    const rawActiveBreak = todaySession?.breaks.find((b) => b.isActive) ?? null;
+    const hideAutoBreak = rawActiveBreak?.type === BreakType.AUTO_DISCONNECT && !isHr && !after20th;
+    const activeBreak = rawActiveBreak && !hideAutoBreak
+      ? {
+          id: rawActiveBreak.id,
+          type: rawActiveBreak.type,
+          startedAt: rawActiveBreak.startedAt.toISOString(),
+          limitMins: breakLimits[rawActiveBreak.type] ?? 15,
+        }
+      : null;
+
+    const todayBreaks = (todaySession?.breaks ?? []).filter(
+      (b) => isHr || after20th || b.type !== BreakType.AUTO_DISCONNECT,
+    );
+    const takenTypes = new Set(todayBreaks.map((b) => b.type));
+    const istMins = istNow.getHours() * 60 + istNow.getMinutes();
+
+    let nextEligibleBreak = 'Washroom / Misc (7m) anytime';
+    if (!todaySession?.checkInAt || todaySession.state === AttendanceState.CHECKED_OUT) {
+      nextEligibleBreak = 'Check in to start breaks';
+    } else if (!takenTypes.has(BreakType.SHORT_BREAK_1) && istMins < 13 * 60) {
+      nextEligibleBreak = 'Morning Break (15m) — 90m after check-in (until 1:00 PM IST)';
+    } else if (!takenTypes.has(BreakType.LUNCH) && istMins < 13 * 60 + 45) {
+      nextEligibleBreak = 'Lunch Break (45m) — 1:00 PM to 1:45 PM IST (auto-starts)';
+    } else if (!takenTypes.has(BreakType.SHORT_BREAK_2)) {
+      nextEligibleBreak =
+        istMins >= 15 * 60
+          ? 'Afternoon Break (15m) — Available now'
+          : 'Afternoon Break (15m) — Available from 3:00 PM IST';
+    }
+
+    const totalBreakMinsToday = todayBreaks.reduce((s, b) => s + (b.durationMins ?? 0), 0);
+
+    // Expected checkout timestamp based on shift end IST today
+    const [endH, endM] = shiftEnd.split(':').map((v) => parseInt(v, 10));
+    const expectedCheckOutAt = new Date(
+      Date.UTC(
+        istNow.getFullYear(),
+        istNow.getMonth(),
+        istNow.getDate(),
+        (Number.isFinite(endH) ? endH : 18) - 5,
+        (Number.isFinite(endM) ? endM : 0) - 30,
+      ),
+    );
+
+    const presentDays = monthSessions.length;
+    const halfDays = monthSessions.filter((s) => s.isHalfDay).length;
+    const graceDays = monthSessions.filter((s) => s.usedRelaxation).length;
+    const totalProductiveMins = monthSessions.reduce((s, a) => s + a.productiveMins, 0);
+
+    return {
+      serverNow: now.toISOString(),
+      hasEmployeeProfile: true,
+      timezone: 'Asia/Kolkata',
+      isExempt: isUserExemptFromRestrictions(user),
+      employee: {
+        fullName: employee?.fullName ?? user.email,
+        employeeCode: employee?.employeeCode ?? '',
+        designation: employee?.designation ?? 'Team Member',
+        shiftStart,
+        shiftEnd,
+      },
+      today: todaySession
+        ? {
+            state: todaySession.state,
+            checkInAt: todaySession.checkInAt?.toISOString() ?? null,
+            checkOutAt: todaySession.checkOutAt?.toISOString() ?? null,
+            expectedCheckOutAt: expectedCheckOutAt.toISOString(),
+            totalBreakMinsToday,
+            breaksTakenCount: todayBreaks.length,
+            isHalfDay: todaySession.isHalfDay,
+            usedRelaxation: todaySession.usedRelaxation,
+            lateArrivalMins: todaySession.lateArrivalMins,
+          }
+        : {
+            state: AttendanceState.NOT_CHECKED_IN,
+            checkInAt: null,
+            checkOutAt: null,
+            expectedCheckOutAt: expectedCheckOutAt.toISOString(),
+            totalBreakMinsToday: 0,
+            breaksTakenCount: 0,
+            isHalfDay: false,
+            usedRelaxation: false,
+            lateArrivalMins: 0,
+          },
+      activeBreak,
+      nextEligibleBreak,
+      monthly: {
+        presentDays,
+        halfDays,
+        graceDays,
+        totalProductiveMins,
+      },
+      recentLeaves,
+      recentWfh,
+      notifications,
+    };
+  }
+
   async getMyRecoverySummary(user: AuthenticatedUser) {
     const now = new Date();
     const istNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));

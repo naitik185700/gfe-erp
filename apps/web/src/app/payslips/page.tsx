@@ -104,7 +104,7 @@ export default function PayslipsPage() {
       {msg && <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-800">{msg}</div>}
       {error && <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-medium text-rose-800">{error}</div>}
 
-      <div className="gfe-card overflow-hidden">
+      <div className="gfe-card overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
             <tr>

@@ -428,43 +428,52 @@ export default function AttendancePage() {
         </div>
       )}
 
-      {/* Live Camera Check-In Modal */}
+      {/* Full-Screen Mobile / Modal Camera Check-In */}
       {cameraOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
-            <div className="flex items-center justify-between mb-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 sm:bg-black/60 sm:p-4">
+          <div className="flex h-full w-full flex-col bg-slate-950 text-white sm:h-auto sm:max-w-lg sm:rounded-2xl sm:bg-white sm:text-slate-900 sm:p-6 shadow-2xl">
+            <div className="flex items-center justify-between px-4 py-3 sm:p-0 sm:mb-4 border-b border-white/10 sm:border-0">
               <div>
-                <h3 className="text-lg font-bold text-gfe-navy">Image-Based Check-In</h3>
-                <p className="text-xs text-slate-500">Capture a fresh photograph to verify your attendance.</p>
+                <h3 className="text-base sm:text-lg font-bold sm:text-gfe-navy">Live Selfie Check-In</h3>
+                <p className="text-xs text-slate-300 sm:text-slate-500">
+                  Use your front camera inside the office to capture a fresh photo.
+                </p>
               </div>
-              <button onClick={closeModal} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100">
+              <button
+                onClick={closeModal}
+                aria-label="Close camera"
+                className="rounded-lg p-2 text-slate-300 hover:bg-white/10 sm:text-slate-500 sm:hover:bg-slate-100"
+              >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             {cameraError && (
-              <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                {cameraError}
+              <div className="mx-4 mt-3 sm:mx-0 sm:mt-0 sm:mb-3 rounded-lg border border-amber-300/40 bg-amber-950/60 sm:bg-amber-50 px-3 py-2 text-xs text-amber-200 sm:text-amber-800">
+                <strong>Camera permission needed:</strong> {cameraError} Tap the lock icon in your browser bar to allow Camera access, or use the Camera button below.
               </div>
             )}
 
             {error && (
-              <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
+              <div className="mx-4 mt-3 sm:mx-0 sm:mt-0 sm:mb-3 rounded-lg border border-rose-300/40 bg-rose-950/60 sm:bg-rose-50 px-3 py-2 text-xs font-medium text-rose-200 sm:text-rose-800">
                 {error}
               </div>
             )}
 
-            <div className="relative overflow-hidden rounded-xl bg-slate-900 aspect-video flex items-center justify-center mb-4">
+            <div className="relative flex-1 sm:flex-none overflow-hidden bg-black sm:rounded-xl sm:aspect-video flex items-center justify-center sm:mb-4">
               {capturedImage ? (
                 <img src={capturedImage} alt="Captured check-in snapshot" className="h-full w-full object-cover" />
               ) : (
-                <video ref={videoRef} playsInline muted className="h-full w-full object-cover" />
+                <video ref={videoRef} playsInline muted className="h-full w-full object-cover scale-x-[-1]" />
+              )}
+              {!capturedImage && (
+                <div className="pointer-events-none absolute inset-6 rounded-2xl border-2 border-dashed border-gfe-gold/60" />
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="px-4 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:p-0 border-t border-white/10 sm:border-0 flex flex-wrap items-center justify-between gap-2 bg-slate-950 sm:bg-transparent">
               <label className="gfe-btn-secondary cursor-pointer text-xs">
-                <Upload className="h-3.5 w-3.5" /> Upload Photo
+                <Upload className="h-3.5 w-3.5" /> Device Camera
                 <input type="file" accept="image/*" capture="user" onChange={handleFileUpload} className="hidden" />
               </label>
 
@@ -479,12 +488,12 @@ export default function AttendancePage() {
                       disabled={busy}
                       className="gfe-btn-primary text-xs"
                     >
-                      <Camera className="h-3.5 w-3.5" /> {busy ? 'Checking In...' : 'Confirm Check In'}
+                      <Camera className="h-3.5 w-3.5" /> {busy ? 'Verifying & Checking In...' : 'Confirm Check In'}
                     </button>
                   </>
                 ) : (
-                  <button onClick={captureSnapshot} className="gfe-btn-primary text-xs">
-                    <Camera className="h-3.5 w-3.5" /> Capture Photo
+                  <button onClick={captureSnapshot} className="gfe-btn-primary text-xs px-5 py-2.5">
+                    <Camera className="h-4 w-4" /> Capture Selfie
                   </button>
                 )}
               </div>
@@ -493,7 +502,53 @@ export default function AttendancePage() {
         </div>
       )}
 
-      <div className="gfe-card overflow-hidden">
+      {/* Mobile Cards View (< md) */}
+      <div className="md:hidden space-y-3">
+        {sessions.map((s) => (
+          <div key={s.id} className="gfe-card p-4 space-y-2 text-xs">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="font-bold text-slate-900">{s.employee.fullName}</div>
+                <div className="text-slate-500">{s.workDate.slice(0, 10)} • {s.employee.employeeCode}</div>
+              </div>
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-800">
+                {s.state}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {s.isHalfDay && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">HALF DAY</span>}
+              {s.usedRelaxation && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">RELAXED</span>}
+              {!s.isHalfDay && !s.usedRelaxation && <span className="text-slate-400">On time</span>}
+            </div>
+            <div className="grid grid-cols-3 gap-2 rounded-lg bg-slate-50 p-2 text-center">
+              <div><div className="text-[10px] text-slate-500">Productive</div><strong>{s.productiveMins}m</strong></div>
+              <div><div className="text-[10px] text-slate-500">Deficit</div><strong className="text-rose-600">{s.deficitMins}m</strong></div>
+              <div><div className="text-[10px] text-slate-500">Overtime</div><strong className="text-emerald-600">{s.overtimeMins}m</strong></div>
+            </div>
+            <div className="flex gap-3 pt-1">
+              {s.checkInImageKey && (
+                <button onClick={() => void openPhoto(s)} className="inline-flex items-center gap-1 font-semibold text-gfe-navy">
+                  <Eye className="h-3.5 w-3.5" /> Photo
+                </button>
+              )}
+              {canCorrect && (
+                <button
+                  onClick={() => { setCorrecting(s); setCorrectState(s.state); setCorrectReason(''); }}
+                  className="inline-flex items-center gap-1 font-semibold text-blue-600"
+                >
+                  <Edit3 className="h-3.5 w-3.5" /> Edit
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+        {sessions.length === 0 && (
+          <div className="gfe-card p-8 text-center text-xs text-slate-400">No attendance sessions recorded yet.</div>
+        )}
+      </div>
+
+      {/* Desktop Table View (>= md) */}
+      <div className="hidden md:block gfe-card overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
             <tr>

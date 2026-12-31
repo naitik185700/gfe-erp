@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsEmail, IsOptional, IsString, MinLength } from 'class-validator';
 import { Request, Response } from 'express';
@@ -142,6 +142,27 @@ export class AuthController {
   @Delete('profile/photo')
   deleteProfilePhoto(@CurrentUser() user: AuthenticatedUser) {
     return this.authService.deleteProfilePhoto(user.id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Get('profile/history')
+  profileHistory(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.getProfileHistory(user);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Get('sessions')
+  sessions(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.getMySessions(user.id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Delete('sessions/:sessionId')
+  revokeSession(@CurrentUser() user: AuthenticatedUser, @Param('sessionId') sessionId: string) {
+    return this.authService.revokeMySession(user.id, sessionId);
   }
 
   @ApiBearerAuth()

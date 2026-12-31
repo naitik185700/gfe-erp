@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
@@ -155,7 +155,9 @@ export class AuthService {
         id: true,
         email: true,
         isActive: true,
+        mfaEnabled: true,
         lastLoginAt: true,
+        lastLoginIp: true,
         createdAt: true,
         userRoles: { include: { role: { select: { code: true, name: true } } } },
         employee: {
@@ -165,11 +167,22 @@ export class AuthService {
             fullName: true,
             designation: true,
             mobileNumber: true,
+            emergencyContact: true,
+            address: true,
             joiningDate: true,
             employmentType: true,
             status: true,
             department: { select: { name: true, code: true } },
             team: { select: { name: true } },
+            managerRelations: {
+              take: 1,
+              orderBy: { isPrimary: 'desc' },
+              select: {
+                manager: {
+                  select: { employeeCode: true, fullName: true, designation: true, officialEmail: true },
+                },
+              },
+            },
             office: {
               select: {
                 name: true,
@@ -207,19 +220,35 @@ export class AuthService {
 
     const isMonFriOnly = user.email.trim().toLowerCase() === 'hr@guardianfinancialexperts.com';
 
-    // Strictly NO salary, bank, tax, or deduction money fields returned.
+    // Strictly NO salary, bank, tax, MFA secret, or deduction money fields returned.
+    const primaryManager = user.employee?.managerRelations?.[0]?.manager ?? null;
     return {
       id: user.id,
       email: user.email,
       isActive: user.isActive,
+      mfaEnabled: user.mfaEnabled,
       lastLoginAt: user.lastLoginAt,
+      lastLoginIp: user.lastLoginIp,
       createdAt: user.createdAt,
       workingDays: isMonFriOnly ? 'Monday – Friday' : 'Monday – Saturday',
       roles: user.userRoles.map((ur) => ({ code: ur.role.code, name: ur.role.name })),
       employee: user.employee
         ? {
-            ...user.employee,
+            id: user.employee.id,
+            employeeCode: user.employee.employeeCode,
+            fullName: user.employee.fullName,
+            designation: user.employee.designation,
+            mobileNumber: user.employee.mobileNumber,
+            emergencyContact: user.employee.emergencyContact,
+            address: user.employee.address,
+            joiningDate: user.employee.joiningDate,
+            employmentType: user.employee.employmentType,
+            status: user.employee.status,
+            department: user.employee.department,
+            team: user.employee.team,
+            reportingManager: primaryManager,
             office: user.employee.office ?? fallbackOffice,
+            shiftSchedule: user.employee.shiftSchedule,
           }
         : null,
       office: user.employee?.office ?? fallbackOffice,
@@ -287,6 +316,140 @@ export class AuthService {
     await fs.unlink(filePath).catch(() => {});
     await fs.unlink(`${filePath}.meta`).catch(() => {});
     return { deleted: true };
+  }
+
+  async getMySessions(userId: string) {
+    const sessions = await this.prisma.userSession.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      take: 20,
+      select: {
+        id: true,
+        deviceInfo: true,
+        ipAddress: true,
+        userAgent: true,
+        expiresAt: true,
+        revokedAt: true,
+        createdAt: true,
+      },
+    });
+    const now = new Date();
+    return sessions.map((s) => ({
+      ...s,
+      isActive: !s.revokedAt && s.expiresAt > now,
+    }));
+  }
+
+  async revokeMySession(userId: string, sessionId: string) {
+    const session = await this.prisma.userSession.findUnique({
+      where: { id: sessionId },
+      select: { id: true, userId: true, revokedAt: true },
+    });
+    if (!session || session.userId !== userId) {
+      throw new NotFoundException('Session not found');
+    }
+    if (!session.revokedAt) {
+      await this.prisma.userSession.update({
+        where: { id: sessionId },
+        data: { revokedAt: new Date() },
+      });
+    }
+    return { revoked: true, id: sessionId };
+  }
+
+  async getProfileHistory(user: {
+    id: string;
+    isSuperAdmin: boolean;
+    employeeId?: string | null;
+    roles: Array<{ code: string }>;
+  }) {
+    if (!user.employeeId) {
+      return { attendance: [], breaks: [], leaves: [], wfh: [] };
+    }
+    const isHr =
+      user.isSuperAdmin ||
+      user.roles.some((r) => ['SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'].includes(r.code));
+    const istNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+    const after20th = istNow.getDate() >= 20;
+
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 86_400_000);
+
+    const [attendance, breaks, leaves, wfh] = await Promise.all([
+      this.prisma.attendanceSession.findMany({
+        where: { employeeId: user.employeeId, workDate: { gte: thirtyDaysAgo } },
+        orderBy: { workDate: 'desc' },
+        take: 30,
+        select: {
+          id: true,
+          workDate: true,
+          state: true,
+          checkInAt: true,
+          checkOutAt: true,
+          productiveMins: true,
+          deficitMins: true,
+          overtimeMins: true,
+          lateArrivalMins: true,
+          usedRelaxation: true,
+          isHalfDay: true,
+        },
+      }),
+      this.prisma.attendanceBreak.findMany({
+        where: {
+          employeeId: user.employeeId,
+          startedAt: { gte: thirtyDaysAgo },
+          ...(!isHr && !after20th ? { type: { not: 'AUTO_DISCONNECT' } } : {}),
+        },
+        orderBy: { startedAt: 'desc' },
+        take: 50,
+        select: {
+          id: true,
+          type: true,
+          source: true,
+          startedAt: true,
+          endedAt: true,
+          durationMins: true,
+          isActive: true,
+          reason: true,
+        },
+      }),
+      this.prisma.leaveApplication.findMany({
+        where: { employeeId: user.employeeId },
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+        select: {
+          id: true,
+          startDate: true,
+          endDate: true,
+          totalDays: true,
+          reason: true,
+          status: true,
+          leaveType: { select: { name: true, code: true } },
+        },
+      }),
+      this.prisma.wFHApplication.findMany({
+        where: { employeeId: user.employeeId },
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+        select: {
+          id: true,
+          wfhDate: true,
+          durationType: true,
+          reason: true,
+          status: true,
+        },
+      }),
+    ]);
+
+    return {
+      // Mask deficitMins before the 20th for non-HR employees per visibility policy
+      attendance: attendance.map((a) => ({
+        ...a,
+        deficitMins: isHr || after20th ? a.deficitMins : undefined,
+      })),
+      breaks,
+      leaves: leaves.map((l) => ({ ...l, totalDays: Number(l.totalDays) })),
+      wfh,
+    };
   }
 
   private async issueSessionTokens(

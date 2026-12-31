@@ -100,7 +100,7 @@ export default function BreaksPage() {
         </div>
       </div>
 
-      <div className="gfe-card overflow-hidden">
+      <div className="gfe-card overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
             <tr>
@@ -144,7 +144,7 @@ export default function BreaksPage() {
       </div>
 
       {/* Today's Completed & Active Break History */}
-      <div className="mt-6 gfe-card overflow-hidden">
+      <div className="mt-6 gfe-card overflow-x-auto">
         <div className="border-b border-slate-200 bg-slate-50 px-4 py-3">
           <h3 className="text-xs font-bold uppercase tracking-wide text-gfe-navy">
             Today&apos;s Break &amp; Lunch Log ({history.length})

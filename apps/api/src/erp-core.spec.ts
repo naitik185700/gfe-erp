@@ -1,8 +1,10 @@
 import { RbacResolverService } from './rbac/rbac-resolver.service';
 import { AuthenticatedUser } from './rbac/permissions.decorator';
-import { calculateDailyMetrics } from './attendance/attendance.service';
+import { calculateDailyMetrics, calculateOutsideShiftOvertimeMins } from './attendance/attendance.service';
+import { ALLOWED_ATTENDANCE_TRANSITIONS, DEFAULT_EXEMPT_EMAILS } from '@gfe/shared';
 import { computeEmployeePayroll } from './payroll/payroll.service';
 import { CryptoService } from './common/crypto.service';
+import { AuthService } from './auth/auth.service';
 
 describe('Guardian Financial Experts ERP — Core Business Logic', () => {
   describe('Dynamic RBAC & Hierarchical Scoping', () => {
@@ -136,6 +138,53 @@ describe('Guardian Financial Experts ERP — Core Business Logic', () => {
       const sig = cryptoSvc.hmacSha256('secret-key', 'agent:ts:key:HEARTBEAT');
       expect(cryptoSvc.timingSafeEqualHex(sig, sig)).toBe(true);
       expect(cryptoSvc.timingSafeEqualHex(sig, '0'.repeat(sig.length))).toBe(false);
+    });
+  });
+
+  describe('Batch 1 — Timer Synchronization, Overtime & Break Rules', () => {
+    it('computes overtime strictly from early check-in and post-shift work (never skipped breaks)', () => {
+      // Checked in 10:30 AM IST, out 6:00 PM IST -> 0 overtime even if breaks were skipped
+      const onShift = calculateOutsideShiftOvertimeMins(
+        new Date('2026-12-22T05:00:00.000Z'), // 10:30 AM IST
+        new Date('2026-12-22T12:30:00.000Z'), // 6:00 PM IST
+        '10:30',
+        '18:00',
+      );
+      expect(onShift).toBe(0);
+
+      // Checked in 10:00 AM IST (30m early), out 6:20 PM IST (20m late) -> 50m overtime
+      const extended = calculateOutsideShiftOvertimeMins(
+        new Date('2026-12-22T04:30:00.000Z'), // 10:00 AM IST
+        new Date('2026-12-22T12:50:00.000Z'), // 6:20 PM IST
+        '10:30',
+        '18:00',
+      );
+      expect(extended).toBe(50);
+    });
+
+    it('enforces valid attendance break-state transitions and keeps exempt emails configured', () => {
+      expect(ALLOWED_ATTENDANCE_TRANSITIONS.WORKING).toContain('ON_BREAK');
+      expect(ALLOWED_ATTENDANCE_TRANSITIONS.WORKING).toContain('ON_LUNCH');
+      expect(ALLOWED_ATTENDANCE_TRANSITIONS.ON_BREAK).toContain('WORKING');
+      expect(DEFAULT_EXEMPT_EMAILS).toContain('naitik.it@guardianfinancialexperts.com');
+      expect(DEFAULT_EXEMPT_EMAILS).toContain('harshika.it@guardianfinancialexperts.com');
+      expect(DEFAULT_EXEMPT_EMAILS).toContain('shruti.yadav@guardianfinancialexperts.com');
+    });
+
+    it('blocks revoking another user session in AuthService.revokeMySession', async () => {
+      const mockPrisma = {
+        userSession: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'sess-other',
+            userId: 'user-victim',
+            revokedAt: null,
+          }),
+          update: jest.fn(),
+        },
+      };
+      const auth = new AuthService(mockPrisma as never, {} as never, {} as never, {} as never, {} as never);
+      await expect(auth.revokeMySession('user-attacker', 'sess-other')).rejects.toThrow('Session not found');
+      expect(mockPrisma.userSession.update).not.toHaveBeenCalled();
     });
   });
 });

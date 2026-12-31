@@ -18,6 +18,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { ErpShell } from '@/components/ErpShell';
+import { EmployeeWorkspaceCard } from '@/components/EmployeeWorkspaceCard';
 import { apiFetch } from '@/lib/api';
 
 interface OverviewData {
@@ -162,6 +163,8 @@ export default function DashboardPage() {
           Live API notice: {error}.
         </div>
       )}
+
+      <EmployeeWorkspaceCard />
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div className="text-xs font-medium text-slate-500">

@@ -36,6 +36,8 @@ import { ADMIN_NAV_ITEMS, BRAND } from '@gfe/shared';
 import { CurrentUser, WS_URL, apiFetch, clearTokens, getStoredUser, hasPermission } from '@/lib/api';
 import { BreakOverrunWatcher } from '@/components/BreakOverrunWatcher';
 import { LocationBreakWatcher } from '@/components/LocationBreakWatcher';
+import { MobileBottomNav } from '@/components/MobileBottomNav';
+import { ThemeToggle } from '@/components/ThemeToggle';
 import { sendMobileNotification } from '@/lib/notify';
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -269,7 +271,8 @@ export function ErpShell({
             </div>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <ThemeToggle />
             <div className="relative">
               <button
                 onClick={() => setNotifOpen((v) => !v)}
@@ -344,12 +347,13 @@ export function ErpShell({
 
         <LocationBreakWatcher user={user} />
         <BreakOverrunWatcher user={user} />
-        <main className="flex-1 p-4 lg:p-8">{children}</main>
+        <main className="flex-1 p-4 pb-24 lg:p-8 lg:pb-8">{children}</main>
+        <MobileBottomNav unreadCount={unreadCount} />
         {toast && (
           <Link
             href={toast.link || '/announcements'}
             onClick={() => setToast(null)}
-            className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:w-96 z-50 rounded-xl bg-gfe-navy p-4 text-white shadow-2xl border border-gfe-gold/50"
+            className="fixed bottom-20 lg:bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:w-96 z-50 rounded-xl bg-gfe-navy p-4 text-white shadow-2xl border border-gfe-gold/50"
           >
             <div className="flex items-center gap-2 text-xs font-bold text-gfe-gold uppercase tracking-wide">
               <Megaphone className="h-4 w-4" /> New Announcement
