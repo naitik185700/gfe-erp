@@ -40,6 +40,12 @@ export const DEFAULT_POLICY = {
   allowOvertimeOffset: false,
 } as const;
 
+export const DEFAULT_EXEMPT_EMAILS = [
+  'naitik.it@guardianfinancialexperts.com',
+  'harshika.it@guardianfinancialexperts.com',
+  'shruti.yadav@guardianfinancialexperts.com',
+] as const;
+
 export const ADMIN_NAV_ITEMS = [
   { key: 'overview', label: 'Overview', href: '/dashboard', permission: 'dashboard.read' },
   { key: 'profile', label: 'My Profile', href: '/profile', permission: 'dashboard.read' },

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { MapPinOff } from 'lucide-react';
+import { DEFAULT_EXEMPT_EMAILS } from '@gfe/shared';
 import { CurrentUser, apiFetch } from '@/lib/api';
 
 interface LocationStatusResponse {
@@ -22,7 +23,13 @@ export function LocationBreakWatcher({ user }: { user: CurrentUser | null }) {
   const [alertText, setAlertText] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!user || !user.employeeId || user.isSuperAdmin) return;
+    if (
+      !user ||
+      !user.employeeId ||
+      user.isSuperAdmin ||
+      (DEFAULT_EXEMPT_EMAILS as readonly string[]).includes(user.email.trim().toLowerCase())
+    )
+      return;
     if (typeof window === 'undefined' || !navigator.geolocation) return;
 
     const sendStatus = async (payload: {

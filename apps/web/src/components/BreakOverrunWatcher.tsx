@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, BellRing, X } from 'lucide-react';
+import { DEFAULT_EXEMPT_EMAILS } from '@gfe/shared';
 import { CurrentUser, apiFetch } from '@/lib/api';
 
 interface ActiveBreakItem {
@@ -68,7 +69,13 @@ export function BreakOverrunWatcher({ user }: { user: CurrentUser | null }) {
   }, []);
 
   useEffect(() => {
-    if (!user || !user.employeeId || user.isSuperAdmin) return;
+    if (
+      !user ||
+      !user.employeeId ||
+      user.isSuperAdmin ||
+      (DEFAULT_EXEMPT_EMAILS as readonly string[]).includes(user.email.trim().toLowerCase())
+    )
+      return;
 
     const check = async () => {
       try {

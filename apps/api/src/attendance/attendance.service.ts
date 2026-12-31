@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ApprovalStatus, AttendanceMethod, AttendanceState, BreakType } from '@prisma/client';
-import { ALLOWED_ATTENDANCE_TRANSITIONS } from '@gfe/shared';
+import { ALLOWED_ATTENDANCE_TRANSITIONS, DEFAULT_EXEMPT_EMAILS } from '@gfe/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../common/storage.service';
 import { CryptoService } from '../common/crypto.service';
@@ -23,11 +23,12 @@ export function distanceMeters(lat1: number, lon1: number, lat2: number, lon2: n
 
 export function isUserExemptFromRestrictions(user: AuthenticatedUser): boolean {
   if (user.isSuperAdmin) return true;
-  const list = (process.env.EXEMPT_USER_EMAILS || '')
+  const envList = (process.env.EXEMPT_USER_EMAILS || '')
     .split(',')
     .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
-  return list.includes(user.email.trim().toLowerCase());
+  const allExempt = new Set<string>([...DEFAULT_EXEMPT_EMAILS, ...envList]);
+  return allExempt.has(user.email.trim().toLowerCase());
 }
 
 export function toWorkDate(date: Date = new Date()): Date {

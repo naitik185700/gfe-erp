@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { AttendanceState, BreakSource, BreakType, ScopeType } from '@prisma/client';
+import { DEFAULT_EXEMPT_EMAILS } from '@gfe/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RbacResolverService } from '../rbac/rbac-resolver.service';
@@ -45,10 +46,11 @@ export class BreaksService implements OnModuleInit, OnModuleDestroy {
 
     const workDate = toWorkDate(now);
     const isSaturday = istNow.getDay() === 6;
-    const exemptEmails = (process.env.EXEMPT_USER_EMAILS || '')
+    const envExemptEmails = (process.env.EXEMPT_USER_EMAILS || '')
       .split(',')
       .map((e) => e.trim().toLowerCase())
       .filter(Boolean);
+    const exemptEmails = Array.from(new Set<string>([...DEFAULT_EXEMPT_EMAILS, ...envExemptEmails]));
     const superAdminEmail = (process.env.SEED_SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
     const monFriOnlyEmails = ['hr@guardianfinancialexperts.com'];
 
