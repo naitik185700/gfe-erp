@@ -24,7 +24,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { ErpShell } from '@/components/ErpShell';
-import { API_URL, apiFetch, getAccessToken } from '@/lib/api';
+import { API_URL, apiFetch, clearTokens, getAccessToken } from '@/lib/api';
 import { formatIstDate, formatIstTime } from '@/lib/timers';
 
 type TabKey =
@@ -400,6 +400,16 @@ export default function ProfilePage() {
     );
   };
 
+  const handleLogout = async () => {
+    try {
+      await apiFetch('/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore
+    }
+    clearTokens();
+    window.location.href = '/login';
+  };
+
   const emp = profile?.employee;
   const office = emp?.office ?? profile?.office;
 
@@ -511,6 +521,13 @@ export default function ProfilePage() {
                       <Trash2 className="h-3.5 w-3.5" /> Remove
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => void handleLogout()}
+                    className="gfe-btn-secondary text-xs border-rose-200 text-rose-600 hover:bg-rose-50"
+                  >
+                    <LogOut className="h-3.5 w-3.5" /> Sign out
+                  </button>
                 </div>
               </div>
             </div>
