@@ -328,10 +328,10 @@ export class BreaksService implements OnModuleInit, OnModuleDestroy {
         }
         const distance = distanceMeters(dto.latitude, dto.longitude, office.latitude, office.longitude);
         const radius = office.geofenceRadiusMeters || 25;
-        const accuracyAllowance = Math.min(Math.max(0, Math.round(dto.accuracy ?? 0)), 40);
+        const accuracyAllowance = Math.min(Math.max(0, Math.round(dto.accuracy ?? 0)), 100);
         if (distance > radius + accuracyAllowance) {
           throw new BadRequestException(
-            `You must be back inside the office radius (${radius}m) to end your break. Currently ${distance}m away.`,
+            `You must be back inside the office radius (${radius}m) to end your break. Currently ${distance}m away (GPS ±${Math.round(dto.accuracy ?? 0)}m).`,
           );
         }
       }

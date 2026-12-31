@@ -40,7 +40,8 @@ export function LocationBreakWatcher({ user }: { user: CurrentUser | null }) {
           res.status === 'EXEMPT' ||
           res.status === 'NOT_WORKING' ||
           res.status === 'WFH_EXEMPT' ||
-          res.status === 'LUNCH_GPS_EXEMPT'
+          res.status === 'LUNCH_GPS_EXEMPT' ||
+          res.status === 'LOW_ACCURACY_SKIP'
         ) {
           setAlertText(null);
           return;

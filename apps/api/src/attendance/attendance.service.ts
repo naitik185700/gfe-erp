@@ -195,10 +195,10 @@ export class AttendanceService {
           targetOffice!.longitude!,
         );
         const radius = targetOffice!.geofenceRadiusMeters || 25;
-        const accuracyAllowance = Math.min(Math.max(0, Math.round(dto.accuracy ?? 0)), 40);
+        const accuracyAllowance = Math.min(Math.max(0, Math.round(dto.accuracy ?? 0)), 100);
         if (dist > radius + accuracyAllowance) {
           throw new ForbiddenException(
-            `Outside office location (${dist}m away; max ${radius}m allowed). Please check in from inside the office or apply for WFH.`,
+            `Outside office location (${dist}m away; max ${radius}m allowed, GPS accuracy ±${Math.round(dto.accuracy ?? 0)}m). Please check in from inside the office or apply for WFH.`,
           );
         }
       }
@@ -909,7 +909,21 @@ export class AttendanceService {
     ) {
       distance = distanceMeters(dto.latitude, dto.longitude, office.latitude, office.longitude);
       const radius = office.geofenceRadiusMeters || 25;
-      const accuracyAllowance = Math.min(Math.max(0, Math.round(dto.accuracy ?? 0)), 40);
+      const rawAccuracy = Math.max(0, Math.round(dto.accuracy ?? 0));
+
+      // Indoor cell-tower/Wi-Fi fallback readings with coarse uncertainty (>150m) cannot prove
+      // someone left the office — skip false auto-break triggers instead of penalizing indoor users.
+      if (rawAccuracy > 150) {
+        const existingAuto = session.breaks[0];
+        return {
+          status: 'LOW_ACCURACY_SKIP',
+          autoBreakActive: Boolean(existingAuto && existingAuto.type === BreakType.AUTO_DISCONNECT),
+          distance,
+          accuracy: rawAccuracy,
+        };
+      }
+
+      const accuracyAllowance = Math.min(rawAccuracy, 100);
       isInsideOffice = distance <= radius + accuracyAllowance;
     }
 

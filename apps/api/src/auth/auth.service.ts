@@ -146,6 +146,101 @@ export class AuthService {
     return { revokedAll: true };
   }
 
+  async getProfile(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        isActive: true,
+        lastLoginAt: true,
+        createdAt: true,
+        userRoles: { include: { role: { select: { code: true, name: true } } } },
+        employee: {
+          select: {
+            id: true,
+            employeeCode: true,
+            fullName: true,
+            designation: true,
+            mobileNumber: true,
+            joiningDate: true,
+            employmentType: true,
+            status: true,
+            department: { select: { name: true, code: true } },
+            team: { select: { name: true } },
+            office: {
+              select: {
+                name: true,
+                city: true,
+                latitude: true,
+                longitude: true,
+                geofenceRadiusMeters: true,
+              },
+            },
+            shiftSchedule: {
+              select: {
+                name: true,
+                officeStartTime: true,
+                officeEndTime: true,
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!user) throw new UnauthorizedException('User not found');
+
+    const fallbackOffice = !user.employee?.office
+      ? await this.prisma.office.findFirst({
+          where: { isActive: true },
+          select: {
+            name: true,
+            city: true,
+            latitude: true,
+            longitude: true,
+            geofenceRadiusMeters: true,
+          },
+        })
+      : null;
+
+    const isMonFriOnly = user.email.trim().toLowerCase() === 'hr@guardianfinancialexperts.com';
+
+    // Strictly NO salary, bank, tax, or deduction money fields returned.
+    return {
+      id: user.id,
+      email: user.email,
+      isActive: user.isActive,
+      lastLoginAt: user.lastLoginAt,
+      createdAt: user.createdAt,
+      workingDays: isMonFriOnly ? 'Monday – Friday' : 'Monday – Saturday',
+      roles: user.userRoles.map((ur) => ({ code: ur.role.code, name: ur.role.name })),
+      employee: user.employee
+        ? {
+            ...user.employee,
+            office: user.employee.office ?? fallbackOffice,
+          }
+        : null,
+      office: user.employee?.office ?? fallbackOffice,
+    };
+  }
+
+  async updateProfile(userId: string, dto: { mobileNumber?: string }) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true, employee: { select: { id: true } } },
+    });
+    if (!user || !user.employee) {
+      throw new ForbiddenException('No employee profile linked to this account');
+    }
+    if (dto.mobileNumber !== undefined) {
+      await this.prisma.employee.update({
+        where: { id: user.employee.id },
+        data: { mobileNumber: dto.mobileNumber.trim() || null },
+      });
+    }
+    return this.getProfile(userId);
+  }
+
   private async issueSessionTokens(
     userId: string,
     email: string,

@@ -42,6 +42,7 @@ export const DEFAULT_POLICY = {
 
 export const ADMIN_NAV_ITEMS = [
   { key: 'overview', label: 'Overview', href: '/dashboard', permission: 'dashboard.read' },
+  { key: 'profile', label: 'My Profile', href: '/profile', permission: 'dashboard.read' },
   { key: 'announcements', label: 'Announcements', href: '/announcements', permission: 'dashboard.read' },
   { key: 'employees', label: 'Employees', href: '/employees', permission: 'employees.read' },
   { key: 'departments', label: 'Departments', href: '/departments', permission: 'departments.read' },

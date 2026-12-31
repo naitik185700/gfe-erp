@@ -24,6 +24,7 @@ import {
   Shield,
   Sliders,
   Target,
+  User,
   UserCheck,
   Users,
   Wifi,
@@ -39,6 +40,7 @@ import { sendMobileNotification } from '@/lib/notify';
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   overview: LayoutDashboard,
+  profile: User,
   announcements: Megaphone,
   employees: Users,
   departments: Building2,
@@ -328,14 +330,14 @@ export function ErpShell({
               {wsConnected ? 'Live' : 'Syncing'}
             </span>
             {user && (
-              <div className="text-right hidden md:block">
+              <Link href="/profile" className="text-right hidden md:block hover:opacity-80 transition">
                 <div className="text-xs font-semibold text-slate-800">{user.email}</div>
                 <div className="text-[11px] text-slate-500">
                   {user.isSuperAdmin
                     ? 'Super Admin'
                     : user.roles.map((r) => r.code).join(', ') || 'User'}
                 </div>
-              </div>
+              </Link>
             )}
           </div>
         </header>
