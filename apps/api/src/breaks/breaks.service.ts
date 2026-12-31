@@ -20,10 +20,61 @@ export class BreaksService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit() {
-    // Check every 30s to automatically start Lunch Break at 1:00 PM IST for checked-in employees
+    // Check every 30s:
+    // 1) Auto-start Lunch Break at 1:00 PM IST for non-exempt checked-in employees
+    // 2) Auto-resume WORKING for exempt accounts once a break reaches its limit (no deficit/alert)
     this.autoLunchTimer = setInterval(() => {
       void this.autoStartLunchBreaks().catch(() => {});
+      void this.autoResumeExemptBreaks().catch(() => {});
     }, 30_000);
+  }
+
+  async autoResumeExemptBreaks() {
+    const now = new Date();
+    const envExemptEmails = (process.env.EXEMPT_USER_EMAILS || '')
+      .split(',')
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean);
+    const exemptEmails = new Set<string>([...DEFAULT_EXEMPT_EMAILS, ...envExemptEmails]);
+
+    const activeBreaks = await this.prisma.attendanceBreak.findMany({
+      where: { isActive: true },
+      include: {
+        session: true,
+        employee: { select: { officialEmail: true } },
+      },
+    });
+
+    const limitMap: Record<string, number> = {
+      SHORT_BREAK_1: 15,
+      SHORT_BREAK_2: 15,
+      LUNCH: 45,
+      MISCELLANEOUS: 7,
+      AUTO_DISCONNECT: 7,
+    };
+
+    for (const brk of activeBreaks) {
+      const email = brk.employee.officialEmail.trim().toLowerCase();
+      if (!exemptEmails.has(email)) continue;
+
+      const limit = limitMap[brk.type];
+      if (!limit) continue;
+
+      const elapsedMins = Math.floor((now.getTime() - brk.startedAt.getTime()) / 60_000);
+      if (elapsedMins < limit) continue;
+
+      const returnState = brk.session.wfhApplicationId ? AttendanceState.WFH : AttendanceState.WORKING;
+      await this.prisma.$transaction(async (tx) => {
+        await tx.attendanceBreak.update({
+          where: { id: brk.id },
+          data: { endedAt: now, durationMins: limit, isActive: false },
+        });
+        await tx.attendanceSession.update({
+          where: { id: brk.sessionId },
+          data: { state: returnState },
+        });
+      });
+    }
   }
 
   onModuleDestroy() {
