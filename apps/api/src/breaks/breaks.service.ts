@@ -97,11 +97,6 @@ export class BreaksService implements OnModuleInit, OnModuleDestroy {
 
     const workDate = toWorkDate(now);
     const isSaturday = istNow.getDay() === 6;
-    const envExemptEmails = (process.env.EXEMPT_USER_EMAILS || '')
-      .split(',')
-      .map((e) => e.trim().toLowerCase())
-      .filter(Boolean);
-    const exemptEmails = Array.from(new Set<string>([...DEFAULT_EXEMPT_EMAILS, ...envExemptEmails]));
     const superAdminEmail = (process.env.SEED_SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
     const monFriOnlyEmails = ['hr@guardianfinancialexperts.com'];
 
@@ -120,7 +115,7 @@ export class BreaksService implements OnModuleInit, OnModuleDestroy {
 
     for (const s of sessions) {
       const email = s.employee.officialEmail.trim().toLowerCase();
-      if (email === superAdminEmail || exemptEmails.includes(email)) continue;
+      if (email === superAdminEmail) continue;
       // hr@guardianfinancialexperts.com works Monday–Friday only (Saturday is off)
       if (isSaturday && monFriOnlyEmails.includes(email)) continue;
 
