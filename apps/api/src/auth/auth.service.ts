@@ -1,7 +1,9 @@
-import { ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
+import * as fs from 'fs/promises';
+import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import { CryptoService } from '../common/crypto.service';
 import { AuditService } from '../audit/audit.service';
@@ -239,6 +241,52 @@ export class AuthService {
       });
     }
     return this.getProfile(userId);
+  }
+
+  private getProfilePhotoPath(userId: string): string {
+    const safeId = userId.replace(/[^a-zA-Z0-9_-]/g, '');
+    const baseDir = path.resolve(process.env.LOCAL_STORAGE_DIR || './storage/uploads', 'profile-photos');
+    const fullPath = path.join(baseDir, `${safeId}.img`);
+    if (!fullPath.startsWith(baseDir)) {
+      throw new BadRequestException('Invalid profile photo path');
+    }
+    return fullPath;
+  }
+
+  async saveProfilePhoto(userId: string, imageBase64: string) {
+    const match = imageBase64.match(/^data:(image\/(jpeg|jpg|png|webp));base64,(.+)$/i);
+    if (!match) {
+      throw new BadRequestException('Please upload a valid JPG, PNG, or WebP image.');
+    }
+    const contentType = match[1].toLowerCase().replace('image/jpg', 'image/jpeg');
+    const buffer = Buffer.from(match[3], 'base64');
+    if (buffer.length < 100 || buffer.length > 5 * 1024 * 1024) {
+      throw new BadRequestException('Profile photo must be between 1 KB and 5 MB.');
+    }
+
+    const filePath = this.getProfilePhotoPath(userId);
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.writeFile(filePath, buffer);
+    await fs.writeFile(`${filePath}.meta`, contentType);
+    return { uploaded: true, sizeBytes: buffer.length, contentType };
+  }
+
+  async getProfilePhoto(userId: string): Promise<{ buffer: Buffer; contentType: string } | null> {
+    const filePath = this.getProfilePhotoPath(userId);
+    try {
+      const buffer = await fs.readFile(filePath);
+      const contentType = (await fs.readFile(`${filePath}.meta`, 'utf8').catch(() => 'image/jpeg')).trim();
+      return { buffer, contentType };
+    } catch {
+      return null;
+    }
+  }
+
+  async deleteProfilePhoto(userId: string) {
+    const filePath = this.getProfilePhotoPath(userId);
+    await fs.unlink(filePath).catch(() => {});
+    await fs.unlink(`${filePath}.meta`).catch(() => {});
+    return { deleted: true };
   }
 
   private async issueSessionTokens(

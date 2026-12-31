@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsEmail, IsOptional, IsString, MinLength } from 'class-validator';
 import { Request, Response } from 'express';
@@ -29,6 +29,11 @@ class UpdateProfileDto {
   @IsOptional()
   @IsString()
   mobileNumber?: string;
+}
+
+class UploadProfilePhotoDto {
+  @IsString()
+  imageBase64: string;
 }
 
 @ApiTags('Authentication')
@@ -107,6 +112,36 @@ export class AuthController {
   @Patch('profile')
   updateProfile(@CurrentUser() user: AuthenticatedUser, @Body() dto: UpdateProfileDto) {
     return this.authService.updateProfile(user.id, dto);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Post('profile/photo')
+  uploadProfilePhoto(@CurrentUser() user: AuthenticatedUser, @Body() dto: UploadProfilePhotoDto) {
+    return this.authService.saveProfilePhoto(user.id, dto.imageBase64);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Get('profile/photo')
+  async getProfilePhoto(@CurrentUser() user: AuthenticatedUser, @Res() res: Response) {
+    const file = await this.authService.getProfilePhoto(user.id);
+    if (!file) {
+      res.status(404).json({ message: 'No profile photo uploaded' });
+      return;
+    }
+    res.set({
+      'Content-Type': file.contentType,
+      'Cache-Control': 'private, no-cache',
+    });
+    res.send(file.buffer);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Delete('profile/photo')
+  deleteProfilePhoto(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.deleteProfilePhoto(user.id);
   }
 
   @ApiBearerAuth()
