@@ -1,6 +1,7 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsIn, IsOptional, IsString } from 'class-validator';
+import { ArrayMinSize, IsArray, IsIn, IsOptional, IsString } from 'class-validator';
+import { Response } from 'express';
 import { ChatService } from './chat.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AuthenticatedUser, CurrentUser } from '../rbac/permissions.decorator';
@@ -12,6 +13,16 @@ class SendRequestDto {
   @IsOptional()
   @IsString()
   initialMessage?: string;
+}
+
+class CreateGroupDto {
+  @IsString()
+  groupName: string;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @IsString({ each: true })
+  memberUserIds: string[];
 }
 
 class RespondRequestDto {
@@ -36,9 +47,30 @@ export class ChatController {
     return this.service.getDirectory(user);
   }
 
+  @Get('colleagues/:userId')
+  colleagueProfile(@Param('userId') userId: string) {
+    return this.service.getColleagueProfile(userId);
+  }
+
+  @Get('colleagues/:userId/photo')
+  async colleaguePhoto(@Param('userId') userId: string, @Res() res: Response) {
+    const file = await this.service.getColleaguePhoto(userId);
+    if (!file) {
+      res.status(404).json({ message: 'No profile photo' });
+      return;
+    }
+    res.set({ 'Content-Type': file.contentType, 'Cache-Control': 'private, max-age=300' });
+    res.send(file.buffer);
+  }
+
   @Get('threads')
   myThreads(@CurrentUser() user: AuthenticatedUser) {
     return this.service.listMyThreads(user);
+  }
+
+  @Post('groups')
+  createGroup(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateGroupDto) {
+    return this.service.createGroup(user, dto);
   }
 
   @Post('requests')

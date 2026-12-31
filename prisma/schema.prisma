@@ -159,6 +159,8 @@ model User {
   notifications       Notification[]
   chatRequestsSent    ChatThread[]             @relation("ChatRequester")
   chatRequestsRecv    ChatThread[]             @relation("ChatRecipient")
+  chatGroupsAdmin     ChatThread[]             @relation("ChatGroupAdmin")
+  chatMemberships     ChatMember[]             @relation("ChatMemberUser")
   chatMessagesSent    ChatMessage[]            @relation("ChatSender")
 
   @@index([email])
@@ -1193,21 +1195,41 @@ model Announcement {
 }
 
 model ChatThread {
-  id          String         @id @default(cuid())
-  requesterId String
-  recipientId String
-  status      ApprovalStatus @default(PENDING)
-  createdAt   DateTime       @default(now())
-  updatedAt   DateTime       @updatedAt
+  id           String         @id @default(cuid())
+  requesterId  String?
+  recipientId  String?
+  isGroup      Boolean        @default(false)
+  groupName    String?
+  groupAdminId String?
+  status       ApprovalStatus @default(PENDING)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
 
-  requester User          @relation("ChatRequester", fields: [requesterId], references: [id], onDelete: Cascade)
-  recipient User          @relation("ChatRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
-  messages  ChatMessage[]
+  requester  User?         @relation("ChatRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  recipient  User?         @relation("ChatRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  groupAdmin User?         @relation("ChatGroupAdmin", fields: [groupAdminId], references: [id], onDelete: SetNull)
+  members    ChatMember[]
+  messages   ChatMessage[]
 
   @@unique([requesterId, recipientId])
   @@index([requesterId])
   @@index([recipientId])
+  @@index([groupAdminId])
   @@index([status])
+}
+
+model ChatMember {
+  id       String   @id @default(cuid())
+  threadId String
+  userId   String
+  role     String   @default("MEMBER") // ADMIN or MEMBER
+  joinedAt DateTime @default(now())
+
+  thread ChatThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  user   User       @relation("ChatMemberUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([threadId, userId])
+  @@index([userId])
 }
 
 model ChatMessage {
