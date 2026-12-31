@@ -157,6 +157,9 @@ model User {
   sessions            UserSession[]
   auditLogs           AuditLog[]               @relation("AuditActor")
   notifications       Notification[]
+  chatRequestsSent    ChatThread[]             @relation("ChatRequester")
+  chatRequestsRecv    ChatThread[]             @relation("ChatRecipient")
+  chatMessagesSent    ChatMessage[]            @relation("ChatSender")
 
   @@index([email])
   @@index([isActive])
@@ -1187,4 +1190,37 @@ model Announcement {
   createdAt      DateTime @default(now())
 
   @@index([createdAt])
+}
+
+model ChatThread {
+  id          String         @id @default(cuid())
+  requesterId String
+  recipientId String
+  status      ApprovalStatus @default(PENDING)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  requester User          @relation("ChatRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  recipient User          @relation("ChatRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  messages  ChatMessage[]
+
+  @@unique([requesterId, recipientId])
+  @@index([requesterId])
+  @@index([recipientId])
+  @@index([status])
+}
+
+model ChatMessage {
+  id        String   @id @default(cuid())
+  threadId  String
+  senderId  String
+  content   String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  thread ChatThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  sender User       @relation("ChatSender", fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([threadId, createdAt])
+  @@index([senderId])
 }

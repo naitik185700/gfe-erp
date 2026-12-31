@@ -20,6 +20,7 @@ import { DashboardModule } from './dashboard/dashboard.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { AnnouncementsModule } from './announcements/announcements.module';
+import { ChatModule } from './chat/chat.module';
 
 @Module({
   imports: [
@@ -48,6 +49,7 @@ import { AnnouncementsModule } from './announcements/announcements.module';
     RealtimeModule,
     NotificationsModule,
     AnnouncementsModule,
+    ChatModule,
   ],
   providers: [
     {
