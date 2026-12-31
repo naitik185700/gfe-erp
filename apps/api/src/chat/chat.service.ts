@@ -523,6 +523,10 @@ export class ChatService {
       content: msg.content,
       isRead: msg.isRead,
       createdAt: msg.createdAt,
+      recipientUserIds: notifyUserIds,
+      title: thread.isGroup
+        ? `${senderName} in ${thread.groupName}`
+        : `New message from ${senderName}`,
     };
 
     this.realtime.broadcast('chat:message', payload);

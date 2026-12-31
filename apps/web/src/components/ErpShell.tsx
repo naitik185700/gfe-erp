@@ -175,6 +175,32 @@ export function ErpShell({
         setTimeout(() => setToast(null), 12_000);
       }
     });
+    socket.on(
+      'chat:message',
+      (msg: {
+        payload?: {
+          senderId?: string;
+          senderName?: string;
+          content?: string;
+          title?: string;
+          recipientUserIds?: string[];
+        };
+      }) => {
+        const current = getStoredUser();
+        const p = msg?.payload;
+        if (!current || !p || p.senderId === current.id) return;
+        if (Array.isArray(p.recipientUserIds) && !p.recipientUserIds.includes(current.id)) return;
+        const notifTitle = p.title || `New message from ${p.senderName || 'Colleague'}`;
+        const notifBody = p.content || '';
+        setToast({ title: notifTitle, message: notifBody, link: '/messages' });
+        void sendMobileNotification(notifTitle, notifBody, '/messages');
+        loadNotifications();
+        setTimeout(() => setToast(null), 8_000);
+      },
+    );
+    socket.on('chat:updated', () => {
+      loadNotifications();
+    });
     return () => {
       socket.disconnect();
     };
@@ -368,7 +394,8 @@ export function ErpShell({
             className="fixed bottom-20 lg:bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:w-96 z-50 rounded-xl bg-gfe-navy p-4 text-white shadow-2xl border border-gfe-gold/50"
           >
             <div className="flex items-center gap-2 text-xs font-bold text-gfe-gold uppercase tracking-wide">
-              <Megaphone className="h-4 w-4" /> New Announcement
+              <Megaphone className="h-4 w-4" />{' '}
+              {toast.link === '/messages' ? 'New Message' : 'New Announcement'}
             </div>
             <div className="mt-1 text-sm font-bold">{toast.title}</div>
             <div className="mt-0.5 text-xs text-slate-200 line-clamp-2">{toast.message}</div>
