@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ApprovalStatus, AttendanceMethod, AttendanceState, BreakType } from '@prisma/client';
 import { ALLOWED_ATTENDANCE_TRANSITIONS, DEFAULT_EXEMPT_EMAILS } from '@gfe/shared';
 import { PrismaService } from '../prisma/prisma.service';
@@ -85,7 +85,9 @@ export function calculateDailyMetrics(params: {
 }
 
 @Injectable()
-export class AttendanceService {
+export class AttendanceService implements OnModuleInit, OnModuleDestroy {
+  private autoCheckOutTimer: NodeJS.Timeout | null = null;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
@@ -94,6 +96,128 @@ export class AttendanceService {
     private readonly rbac: RbacResolverService,
     private readonly realtime: RealtimeGateway,
   ) {}
+
+  onModuleInit() {
+    this.autoCheckOutTimer = setInterval(() => {
+      void this.autoCheckOutAllAt6Pm().catch(() => {});
+    }, 30_000);
+  }
+
+  onModuleDestroy() {
+    if (this.autoCheckOutTimer) clearInterval(this.autoCheckOutTimer);
+  }
+
+  /**
+   * Automatically checks out all active checked-in employees at 6:00 PM IST (18:00).
+   * Closes any open breaks first and computes daily attendance metrics accurately.
+   */
+  async autoCheckOutAllAt6Pm() {
+    const now = new Date();
+    const istNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+    const istMins = istNow.getHours() * 60 + istNow.getMinutes();
+    const shiftEndMins = 18 * 60; // 6:00 PM IST
+    if (istMins < shiftEndMins) return;
+
+    const workDate = toWorkDate(now);
+    const openSessions = await this.prisma.attendanceSession.findMany({
+      where: {
+        workDate,
+        checkInAt: { not: null },
+        checkOutAt: null,
+        state: {
+          in: [
+            AttendanceState.WORKING,
+            AttendanceState.WFH,
+            AttendanceState.ON_BREAK,
+            AttendanceState.ON_LUNCH,
+            AttendanceState.NETWORK_UNKNOWN,
+            AttendanceState.PENDING_DISCONNECT,
+          ],
+        },
+      },
+      include: {
+        policyVersion: true,
+        employee: { include: { shiftSchedule: true } },
+      },
+    });
+
+    if (openSessions.length === 0) return;
+
+    for (const session of openSessions) {
+      try {
+        await this.prisma.$transaction(async (tx) => {
+          const activeBreaks = await tx.attendanceBreak.findMany({
+            where: { sessionId: session.id, isActive: true },
+          });
+          for (const b of activeBreaks) {
+            const dur = Math.max(0, Math.round((now.getTime() - b.startedAt.getTime()) / 60_000));
+            await tx.attendanceBreak.update({
+              where: { id: b.id },
+              data: { endedAt: now, durationMins: dur, isActive: false },
+            });
+          }
+
+          const allBreaks = await tx.attendanceBreak.findMany({ where: { sessionId: session.id } });
+          const totalBreakMins = allBreaks
+            .filter((b) => b.type !== BreakType.LUNCH)
+            .reduce((sum, b) => sum + (b.durationMins ?? 0), 0);
+          const totalLunchMins = allBreaks
+            .filter((b) => b.type === BreakType.LUNCH)
+            .reduce((sum, b) => sum + (b.durationMins ?? 0), 0);
+
+          const metrics = calculateDailyMetrics({
+            checkInAt: session.checkInAt!,
+            checkOutAt: now,
+            totalBreakMins,
+            totalLunchMins,
+            totalIdleMins: session.totalIdleMins,
+            requiredProductiveMins: session.requiredProductiveMins,
+            scheduledPresenceMins: session.scheduledPresenceMins,
+            breaksPaid: session.policyVersion.breaksPaid,
+            excludeIdleFromProductive: session.policyVersion.excludeIdleFromProductive,
+          });
+          metrics.overtimeMins = calculateOutsideShiftOvertimeMins(
+            session.checkInAt!,
+            now,
+            session.employee?.shiftSchedule?.officeStartTime || '10:30',
+            session.employee?.shiftSchedule?.officeEndTime || '18:00',
+          );
+
+          await tx.attendanceSession.update({
+            where: { id: session.id },
+            data: {
+              state: AttendanceState.CHECKED_OUT,
+              checkOutAt: now,
+              totalBreakMins,
+              totalLunchMins,
+              grossPresenceMins: metrics.grossPresenceMins,
+              productiveMins: metrics.productiveMins,
+              deficitMins: metrics.deficitMins,
+              overtimeMins: metrics.overtimeMins,
+            },
+          });
+
+          await tx.attendanceEvent.create({
+            data: {
+              sessionId: session.id,
+              fromState: session.state,
+              toState: AttendanceState.CHECKED_OUT,
+              eventType: 'AUTO_CHECK_OUT_6PM',
+              source: 'SYSTEM',
+              metadata: { autoCheckedOutAt: now.toISOString(), ...metrics },
+            },
+          });
+        });
+      } catch {
+        // Ignore concurrent manual check-out
+      }
+    }
+
+    this.realtime.broadcast('attendance:auto-checkout', {
+      count: openSessions.length,
+      checkedOutAt: now.toISOString(),
+    });
+  }
 
   private async getActivePolicyVersion(employeeId: string) {
     const emp = await this.prisma.employee.findUnique({
