@@ -12,6 +12,17 @@ function isHrOrSuperAdmin(user: AuthenticatedUser): boolean {
   return user.roles.some((r) => ['SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'].includes(r.code));
 }
 
+function getTeamLeaderEmployeeWhere(user: AuthenticatedUser): Record<string, unknown> | null {
+  if (user.isSuperAdmin) return null;
+  const hasHigherRole = user.roles.some((r) =>
+    ['SUPER_ADMIN', 'ADMIN', 'HR_MANAGER', 'DEPARTMENT_HEAD', 'PAYROLL_MANAGER'].includes(r.code),
+  );
+  if (hasHigherRole) return null;
+  const isTl = user.roles.some((r) => r.code === 'TEAM_LEADER');
+  if (!isTl) return null;
+  return user.teamId ? { teamId: user.teamId } : { id: user.employeeId || '__none__' };
+}
+
 @ApiTags('Dashboard')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -26,6 +37,7 @@ export class DashboardController {
     const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
     const monthEnd = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 1));
     const canViewHrAlerts = isHrOrSuperAdmin(user);
+    const tlWhere = getTeamLeaderEmployeeWhere(user);
 
     const [
       totalEmployees,
@@ -39,14 +51,14 @@ export class DashboardController {
       latestPayroll,
       monthlyGraceSessions,
     ] = await Promise.all([
-      this.prisma.employee.count({ where: { deletedAt: null } }),
-      this.prisma.employee.count({ where: { deletedAt: null, status: { in: ['ACTIVE', 'PROBATION'] } } }),
-      this.prisma.attendanceSession.findMany({ where: { workDate: today } }),
-      this.prisma.wFHApplication.count({ where: { status: ApprovalStatus.PENDING } }),
-      this.prisma.leaveApplication.count({ where: { status: ApprovalStatus.PENDING } }),
+      this.prisma.employee.count({ where: { deletedAt: null, ...(tlWhere ?? {}) } }),
+      this.prisma.employee.count({ where: { deletedAt: null, status: { in: ['ACTIVE', 'PROBATION'] }, ...(tlWhere ?? {}) } }),
+      this.prisma.attendanceSession.findMany({ where: { workDate: today, ...(tlWhere ? { employee: tlWhere } : {}) } }),
+      this.prisma.wFHApplication.count({ where: { status: ApprovalStatus.PENDING, ...(tlWhere ? { employee: tlWhere } : {}) } }),
+      this.prisma.leaveApplication.count({ where: { status: ApprovalStatus.PENDING, ...(tlWhere ? { employee: tlWhere } : {}) } }),
       this.prisma.payrollRun.count({ where: { status: { in: ['PREVIEW', 'PENDING_APPROVAL'] } } }),
       this.prisma.department.count({ where: { deletedAt: null, isActive: true } }),
-      this.prisma.attendanceBreak.count({ where: { isActive: true } }),
+      this.prisma.attendanceBreak.count({ where: { isActive: true, ...(tlWhere ? { employee: tlWhere } : {}) } }),
       this.prisma.payrollRun.findFirst({ orderBy: { createdAt: 'desc' } }),
       canViewHrAlerts
         ? this.prisma.attendanceSession.findMany({
@@ -98,6 +110,7 @@ export class DashboardController {
   @RequirePermissions('dashboard.read')
   async details(@CurrentUser() user: AuthenticatedUser, @Query('type') type: string) {
     const today = toWorkDate(new Date());
+    const tlWhere = getTeamLeaderEmployeeWhere(user);
 
     if (type === 'lateGrace') {
       if (!isHrOrSuperAdmin(user)) {
@@ -213,7 +226,7 @@ export class DashboardController {
     }
 
     if (type === 'present' || type === 'wfh' || type === 'networkIssues' || type === 'deficit') {
-      const where: Record<string, unknown> = { workDate: today };
+      const where: Record<string, unknown> = { workDate: today, ...(tlWhere ? { employee: tlWhere } : {}) };
       if (type === 'present') {
         where.state = {
           in: [
@@ -315,6 +328,7 @@ export class DashboardController {
         where: {
           deletedAt: null,
           status: { in: ['ACTIVE', 'PROBATION'] },
+          ...(tlWhere ?? {}),
           ...(checkedInIds.length ? { id: { notIn: checkedInIds } } : {}),
         },
         orderBy: { employeeCode: 'asc' },
@@ -339,6 +353,7 @@ export class DashboardController {
     const employees = await this.prisma.employee.findMany({
       where: {
         deletedAt: null,
+        ...(tlWhere ?? {}),
         ...(type === 'active' ? { status: { in: ['ACTIVE', 'PROBATION'] } } : {}),
       },
       orderBy: { employeeCode: 'asc' },
