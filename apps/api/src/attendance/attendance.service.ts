@@ -205,24 +205,29 @@ export class AttendanceService {
       }
     }
 
-    // Image verification & reuse prevention (exempt for Super Admin owner & Development department)
+    // Image verification & saving:
+    // - Non-exempt users MUST provide a fresh check-in photo when required by policy.
+    // - Exempt users (Super Admin & allowlist) are NOT required to upload a photo,
+    //   but if they DO capture/upload one, it is saved and shown normally.
     let imageKey: string | null = null;
     let imageHash: string | null = null;
-    if (!isExempt && policyVersion.requireCheckInImage) {
-      if (!dto.imageBase64) {
-        throw new BadRequestException('Fresh check-in photograph is required by policy');
-      }
+    if (!isExempt && policyVersion.requireCheckInImage && !dto.imageBase64) {
+      throw new BadRequestException('Fresh check-in photograph is required by policy');
+    }
+    if (dto.imageBase64) {
       const cleanBase64 = dto.imageBase64.replace(/^data:image\/\w+;base64,/, '');
       const buffer = Buffer.from(cleanBase64, 'base64');
       if (buffer.length < 100) {
         throw new BadRequestException('Invalid check-in image payload');
       }
-      imageHash = this.crypto.sha256(buffer);
-      const reused = await this.prisma.attendanceSession.findUnique({
-        where: { checkInImageHash: imageHash },
-      });
-      if (reused) {
-        throw new ConflictException('Check-in image reuse detected. Capture a fresh photograph.');
+      if (!isExempt) {
+        imageHash = this.crypto.sha256(buffer);
+        const reused = await this.prisma.attendanceSession.findUnique({
+          where: { checkInImageHash: imageHash },
+        });
+        if (reused) {
+          throw new ConflictException('Check-in image reuse detected. Capture a fresh photograph.');
+        }
       }
       const stored = await this.storage.putObject('attendance-evidence', 'jpg', buffer);
       imageKey = stored.key;
