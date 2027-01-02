@@ -67,6 +67,8 @@ services:
       S3_ENDPOINT: http://minio:9000
     ports:
       - "4000:4000"
+    volumes:
+      - apidata:/app/storage
 
   web:
     build:
@@ -86,3 +88,4 @@ volumes:
   pgdata:
   redisdata:
   miniodata:
+  apidata:

@@ -1055,7 +1055,11 @@ export class AttendanceService {
     if (!session.checkInImageKey) {
       throw new NotFoundException('No check-in photograph attached to this session');
     }
-    return this.storage.getObject(session.checkInImageKey);
+    try {
+      return await this.storage.getObject(session.checkInImageKey);
+    } catch {
+      throw new NotFoundException('Check-in photograph file is unavailable in server storage.');
+    }
   }
 
   /**
