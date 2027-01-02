@@ -1271,6 +1271,50 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
       return { status: 'LUNCH_GPS_EXEMPT', autoBreakActive: false };
     }
 
+    // Special Owner Early Release (TODAY ONLY: 2027-01-02):
+    // If an employee leaves the office GPS radius today, automatically check them out cleanly
+    // with deficitMins = 0 so no incomplete-time penalty shows after the 20th.
+    const isTodayEarlyRelease = workDate.toISOString().slice(0, 10) === '2027-01-02';
+    if (isTodayEarlyRelease && !isInsideOffice && dto.locationEnabled && distance !== null) {
+      await this.prisma.$transaction(async (tx) => {
+        if (activeBreak) {
+          const dur = Math.max(0, Math.round((now.getTime() - activeBreak.startedAt.getTime()) / 60_000));
+          await tx.attendanceBreak.update({
+            where: { id: activeBreak.id },
+            data: { endedAt: now, durationMins: dur, isActive: false },
+          });
+        }
+        const grossMins = Math.max(
+          0,
+          Math.round((now.getTime() - session.checkInAt!.getTime()) / 60_000),
+        );
+        await tx.attendanceSession.update({
+          where: { id: session.id },
+          data: {
+            state: AttendanceState.CHECKED_OUT,
+            checkOutAt: now,
+            grossPresenceMins: grossMins,
+            productiveMins: Math.max(session.productiveMins, session.requiredProductiveMins),
+            deficitMins: 0,
+            overtimeMins: 0,
+          },
+        });
+        await tx.attendanceEvent.create({
+          data: {
+            sessionId: session.id,
+            fromState: session.state,
+            toState: AttendanceState.CHECKED_OUT,
+            eventType: 'OWNER_EARLY_RELEASE_AUTO_CHECKOUT',
+            source: 'SYSTEM',
+            actorId: user.id,
+            metadata: { date: '2027-01-02', distance },
+          },
+        });
+      });
+
+      return { status: 'NOT_WORKING', autoBreakActive: false, distance };
+    }
+
     // Case 1: GPS turned OFF (or left office radius) while actively WORKING -> start AUTO_DISCONNECT break
     if (!isInsideOffice && session.state === AttendanceState.WORKING && !activeBreak) {
       const reason = !dto.locationEnabled
