@@ -543,12 +543,35 @@ export class AttendanceService {
   }
 
   async findSessions(user: AuthenticatedUser, filters: { date?: string; employeeId?: string; departmentId?: string }) {
+    const isHrOrAdmin =
+      user.isSuperAdmin ||
+      user.roles.some((r) => ['SUPER_ADMIN', 'ADMIN', 'HR_MANAGER'].includes(r.code));
+    const isDeptHead = user.roles.some((r) => r.code === 'DEPARTMENT_HEAD');
+    const isTeamLeader = user.roles.some((r) => r.code === 'TEAM_LEADER');
+
     const where: Record<string, unknown> = {};
     if (filters.date) {
       where.workDate = toWorkDate(new Date(filters.date));
     }
     if (filters.employeeId) {
       where.employeeId = filters.employeeId;
+    }
+
+    // Strict hard scoping:
+    // - HR / Admin / Super Admin: full company visibility
+    // - Department Head: own department only
+    // - Team Leader: own team members only (plus self)
+    // - Employee: self only
+    if (!isHrOrAdmin) {
+      if (isDeptHead && user.departmentId) {
+        where.employee = { departmentId: user.departmentId };
+      } else if (isTeamLeader) {
+        where.employee = user.teamId
+          ? { teamId: user.teamId }
+          : { id: user.employeeId || '__none__' };
+      } else {
+        where.employeeId = user.employeeId || '__none__';
+      }
     }
 
     const sessions = await this.prisma.attendanceSession.findMany({
@@ -571,6 +594,9 @@ export class AttendanceService {
       },
     });
 
+    if (isHrOrAdmin || isDeptHead || isTeamLeader) {
+      return sessions;
+    }
     return sessions.filter((s) => this.rbac.canAccessEmployee(user, 'attendance.read', s.employee));
   }
 
