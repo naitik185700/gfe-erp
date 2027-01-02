@@ -65,6 +65,7 @@ export default function AttendancePage() {
     durationMins: number;
     excessMins: number;
   } | null>(null);
+  const [confirmCheckOutOpen, setConfirmCheckOutOpen] = useState(false);
   const canCorrect = hasPermission(getStoredUser(), 'attendance.correct');
 
   const openPhoto = async (s: AttendanceSession) => {
@@ -258,6 +259,8 @@ export default function AttendancePage() {
   };
 
   const handleCheckOut = async () => {
+    setConfirmCheckOutOpen(false);
+    setBusy(true);
     setError('');
     setMsg('');
     try {
@@ -266,6 +269,8 @@ export default function AttendancePage() {
       load();
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -330,7 +335,11 @@ export default function AttendancePage() {
         <button onClick={() => void handleBreak('end')} className="gfe-btn-secondary">
           <LogIn className="h-4 w-4" /> End Break
         </button>
-        <button onClick={() => void handleCheckOut()} className="gfe-btn-secondary border-rose-300 text-rose-700 hover:bg-rose-50">
+        <button
+          onClick={() => setConfirmCheckOutOpen(true)}
+          disabled={busy}
+          className="gfe-btn-secondary border-rose-300 text-rose-700 hover:bg-rose-50"
+        >
           <LogOut className="h-4 w-4" /> Check Out
         </button>
       </div>
@@ -616,6 +625,47 @@ export default function AttendancePage() {
           </tbody>
         </table>
       </div>
+
+      {/* Check Out Confirmation Modal */}
+      {confirmCheckOutOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border-t-4 border-t-rose-600 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2 text-rose-700">
+                <LogOut className="h-5 w-5 shrink-0" />
+                <h3 className="text-base font-bold">Confirm Check Out</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmCheckOutOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <p className="text-sm text-slate-700 leading-relaxed">
+              Are you sure you want to <strong>Check Out</strong> for today? This will end your working shift and calculate your daily attendance metrics.
+            </p>
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmCheckOutOpen(false)}
+                className="gfe-btn-secondary text-xs"
+              >
+                Cancel — Keep Working
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCheckOut()}
+                disabled={busy}
+                className="gfe-btn-primary text-xs bg-rose-600 hover:bg-rose-700 text-white"
+              >
+                <LogOut className="h-3.5 w-3.5" /> {busy ? 'Checking Out...' : 'Yes, Check Out'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Break Exceeded — Deduction Started Pop-up */}
       {breakExceededPopup && (
