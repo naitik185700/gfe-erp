@@ -183,17 +183,19 @@ export default function DashboardPage() {
         {cards.map((card) => {
           const Icon = card.icon;
           const inner = (
-            <div className="gfe-card p-5 flex items-start justify-between cursor-pointer transition hover:border-gfe-navy/40 hover:shadow-md h-full">
+            <div className="gfe-card p-5 flex items-start justify-between cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:border-gfe-gold/60 hover:shadow-[0_8px_24px_rgba(11,31,58,0.08)] h-full group">
               <div>
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">
                   {card.label}
                 </p>
-                <p className="mt-2 text-2xl font-bold text-slate-900">{card.value}</p>
-                <p className="mt-1 text-[11px] font-medium text-blue-600 inline-flex items-center gap-0.5">
-                  View details <ChevronRight className="h-3 w-3" />
+                <p className="mt-2.5 text-3xl font-bold tracking-tight tabular-nums text-slate-900">
+                  {card.value}
+                </p>
+                <p className="mt-2 text-[11px] font-semibold text-gfe-navy/70 dark:text-gfe-gold/90 group-hover:text-blue-600 inline-flex items-center gap-0.5 transition">
+                  View details <ChevronRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
                 </p>
               </div>
-              <div className="rounded-lg bg-slate-100 p-2.5">
+              <div className="rounded-xl bg-slate-100/90 dark:bg-[#132540] p-3 ring-1 ring-slate-200/60 dark:ring-[#1e3250]">
                 <Icon className={`h-5 w-5 ${card.color}`} />
               </div>
             </div>

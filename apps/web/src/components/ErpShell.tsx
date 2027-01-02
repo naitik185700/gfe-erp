@@ -224,21 +224,21 @@ export function ErpShell({
     <div className="min-h-screen flex bg-gfe-surface">
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 bg-gfe-navy text-white transform transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 w-64 bg-gradient-to-b from-[#08172c] via-gfe-navy to-[#091a31] text-white shadow-xl lg:shadow-none transform transition-transform duration-200 lg:static lg:translate-x-0 flex flex-col ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="flex h-16 items-center gap-3 border-b border-white/10 px-4">
+        <div className="flex h-16 items-center gap-3 border-b border-white/10 px-4 shrink-0">
           <img
             src={BRAND.logoPath}
             alt="Guardian Financial Experts"
-            className="h-9 w-9 rounded-md bg-white object-contain p-0.5"
+            className="h-9 w-9 rounded-lg bg-white object-contain p-0.5 shadow-sm ring-1 ring-white/20"
           />
           <div className="min-w-0">
             <div className="truncate text-sm font-bold tracking-wide text-white">
               Guardian Financial
             </div>
-            <div className="truncate text-[10px] font-medium uppercase tracking-widest text-gfe-gold">
+            <div className="truncate text-[10px] font-semibold uppercase tracking-[0.18em] text-gfe-gold">
               Experts ERP
             </div>
           </div>
@@ -250,7 +250,7 @@ export function ErpShell({
           </button>
         </div>
 
-        <nav className="h-[calc(100vh-8rem)] overflow-y-auto px-3 py-4 space-y-1">
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
           {visibleNav.map((item) => {
             const Icon = ICON_MAP[item.key] || FileText;
             const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
@@ -259,12 +259,15 @@ export function ErpShell({
                 key={item.key}
                 href={item.href}
                 onClick={() => setMobileOpen(false)}
-                className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition ${
+                className={`relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-medium transition-all duration-150 ${
                   active
-                    ? 'bg-gfe-gold/20 text-gfe-gold border border-gfe-gold/30'
-                    : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                    ? 'bg-gradient-to-r from-gfe-gold/25 to-gfe-gold/5 text-gfe-gold shadow-inner ring-1 ring-gfe-gold/25'
+                    : 'text-slate-300/90 hover:bg-white/[0.06] hover:text-white'
                 }`}
               >
+                {active && (
+                  <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-gfe-gold" />
+                )}
                 <Icon className="h-4 w-4 shrink-0" />
                 <span className="truncate">{item.label}</span>
               </Link>
@@ -349,24 +352,39 @@ export function ErpShell({
             </div>
 
             <span
-              className={`hidden sm:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
+              className={`hidden sm:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                 wsConnected
-                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80'
                   : 'bg-slate-100 text-slate-500 border border-slate-200'
               }`}
             >
-              <span
-                className={`h-2 w-2 rounded-full ${wsConnected ? 'bg-emerald-500' : 'bg-slate-400'}`}
-              />
+              <span className="relative flex h-2 w-2">
+                {wsConnected && (
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                )}
+                <span
+                  className={`relative inline-flex rounded-full h-2 w-2 ${
+                    wsConnected ? 'bg-emerald-500' : 'bg-slate-400'
+                  }`}
+                />
+              </span>
               {wsConnected ? 'Live' : 'Syncing'}
             </span>
             {user && (
-              <Link href="/profile" className="text-right hidden md:block hover:opacity-80 transition">
-                <div className="text-xs font-semibold text-slate-800">{user.email}</div>
-                <div className="text-[11px] text-slate-500">
-                  {user.isSuperAdmin
-                    ? 'Super Admin'
-                    : user.roles.map((r) => r.code).join(', ') || 'User'}
+              <Link
+                href="/profile"
+                className="hidden md:flex items-center gap-2.5 rounded-xl px-2 py-1 hover:bg-slate-100/80 dark:hover:bg-[#132540] transition"
+              >
+                <div className="h-8 w-8 rounded-full bg-gfe-navy text-gfe-gold text-xs font-bold flex items-center justify-center ring-2 ring-gfe-gold/30 shrink-0">
+                  {user.email.slice(0, 1).toUpperCase()}
+                </div>
+                <div className="text-right min-w-0">
+                  <div className="text-xs font-semibold text-slate-800 truncate max-w-[180px]">{user.email}</div>
+                  <div className="text-[10px] font-medium uppercase tracking-wide text-slate-500 truncate max-w-[180px]">
+                    {user.isSuperAdmin
+                      ? 'Super Admin'
+                      : Array.from(new Set(user.roles.map((r) => r.code))).join(', ') || 'User'}
+                  </div>
                 </div>
               </Link>
             )}

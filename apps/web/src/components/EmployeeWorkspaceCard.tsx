@@ -178,11 +178,11 @@ export function EmployeeWorkspaceCard() {
 
           {/* Live Working Timer */}
           <div className="flex flex-wrap items-center gap-3">
-            <div className="rounded-xl bg-gfe-navy text-white px-4 py-2.5 text-center min-w-[140px]">
-              <div className="text-[10px] uppercase tracking-wider text-gfe-gold font-semibold">
+            <div className="rounded-2xl bg-gradient-to-br from-[#08172c] to-[#132d52] text-white px-5 py-3 text-center min-w-[158px] shadow-[0_6px_20px_rgba(11,31,58,0.22)] ring-1 ring-gfe-gold/30">
+              <div className="text-[10px] uppercase tracking-[0.14em] text-gfe-gold font-semibold">
                 {data.today.checkOutAt ? 'Shift Worked' : 'Live Working Time'}
               </div>
-              <div className="font-mono text-xl font-bold tabular-nums">
+              <div className="font-mono text-2xl font-bold tracking-wider tabular-nums mt-0.5">
                 {formatDurationHms(workSecs)}
               </div>
             </div>
